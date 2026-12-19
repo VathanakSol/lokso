@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { isNewVersion, NEW_VERSION } from "@/lib/new-version";
 
 // Inputs here have no `name` on purpose: if a form is submitted before the page is
 // interactive, the browser would otherwise put the password in the URL.
@@ -25,8 +26,8 @@ export function useSubmit() {
       // Let the busy state paint before key derivation holds up the page.
       await new Promise((resolve) => setTimeout(resolve, 30));
       setError((await step()) ?? null);
-    } catch {
-      setError("Something went wrong. Please try again.");
+    } catch (error) {
+      setError(isNewVersion(error) ? NEW_VERSION : "Something went wrong. Please try again.");
     } finally {
       setPending(false);
     }

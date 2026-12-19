@@ -11,6 +11,7 @@ import {
   type SeenVersions,
   type VaultContents,
 } from "@/lib/crypto/vault";
+import { isNewVersion } from "@/lib/new-version";
 import { getPreferences, setPreferencesOwner } from "@/lib/preferences";
 
 type Vault = { userId: string; accountKey: CryptoKey };
@@ -133,7 +134,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if (!rememberAccess(sealed.access, started)) return;
       setContents(opened);
       setLoadFailed(false);
-    } catch {
+    } catch (error) {
+      isNewVersion(error);
       if (request === latest.current) setLoadFailed(true);
     }
   }, [vault, lockThisTab, rememberAccess]);
@@ -172,7 +174,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
           if (!next || lostAccess(previous, next)) return lockThisTab();
           rememberAccess(next, started);
         })
-        .catch(() => {}) // A failed check cannot extend the existing deadline.
+        .catch(isNewVersion) // A failed check cannot extend the existing deadline.
         .finally(() => { checking = false; });
     }, 30_000);
     document.addEventListener("visibilitychange", onVisible);
