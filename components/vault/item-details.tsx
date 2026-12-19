@@ -1,0 +1,609 @@
+"use client";
+
+import { useSecretVisibility } from "@/components/use-secret-visibility";
+
+import { Copy, ExternalLink, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+  deleteItem,
+  type ItemInfo,
+  loadItemInfo,
+  recordUse,
+  updateItem,
+} from "@/app/(vault)/actions";
+import { FormError, useSubmit } from "@/components/auth/form-parts";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { useOpenVault } from "@/components/vault-provider";
+import { clearNote, copySecret } from "@/lib/clipboard";
+import { type LoginCode, loginCode, parseLoginCodeKey } from "@/lib/crypto/login-code";
+import { type Item, sealItem, type Space } from "@/lib/crypto/vault";
+import { ITEM_TYPES } from "@/lib/items";
+import { loadRater, STRONG_ENOUGH } from "@/lib/password-health";
+import { cn } from "@/lib/utils";
+import { COLORS, colorsFor, initials, websiteLink } from "./display";
+import { checkDraft, cleanDraft, type Draft, ItemFields } from "./item-fields";
+
+const timestamp = () => Date.now();
+
+const ACTIVITY: Record<string, string> = {
+  item_created: "added this",
+  item_updated: "changed this",
+  password_copied: "copied the password",
+  password_viewed: "looked at the password",
+  code_copied: "copied the login code",
+  link_created: "made a private link to this",
+  link_cancelled: "cancelled a private link",
+  link_opened: "opened this with a private link",
+};
+
+export function ItemDetails({ id }: { id: string }) {
+  const { contents } = useOpenVault();
+  const [editing, setEditing] = useState(false);
+  const item = contents.items.find((each) => each.id === id);
+  const space = item && contents.spaces.find((each) => each.id === item.spaceId);
+
+  if (!item || !space) {
+    return (
+      <div className="grid justify-items-start gap-4">
+        <h1 className="text-2xl font-extrabold">This password isn’t here</h1>
+        <p className="text-muted-foreground">
+          It may have been deleted, or you no longer have access to it.
+        </p>
+        <Link href="/" className={buttonVariants({ variant: "outline" })}>
+          Back to home
+        </Link>
+      </div>
+    );
+  }
+  return editing ? (
+    <EditItem item={item} space={space} onClose={() => setEditing(false)} />
+  ) : (
+    <ViewItem
+      item={item}
+      space={space}
+      color={colorsFor(contents.items).get(id)!}
+      onEdit={() => setEditing(true)}
+    />
+  );
+}
+
+function Row({
+  label,
+  children,
+  actions,
+}: {
+  label: string;
+  children: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b py-4 last:border-b-0">
+      <dt className="sr-only">{label}</dt>
+      <dd className="min-w-50 flex-1">
+        <span aria-hidden className="block text-[13px] font-semibold text-muted-foreground">
+          {label}
+        </span>
+        {children}
+      </dd>
+      <dd className="flex items-center gap-2">{actions}</dd>
+    </div>
+  );
+}
+
+function CopyButton({ label, onCopy }: { label: string; onCopy: () => void }) {
+  return (
+    <Button variant="secondary" className="h-10" onClick={onCopy}>
+      <Copy aria-hidden /> Copy<span className="sr-only"> {label}</span>
+    </Button>
+  );
+}
+
+function ViewItem({
+  item,
+  space,
+  color,
+  onEdit,
+}: {
+  item: Item;
+  space: Space;
+  color: string;
+  onEdit: () => void;
+}) {
+  const [shown, setShown] = useSecretVisibility();
+  const [strong, setStrong] = useState<boolean | null>(null);
+  const [info, setInfo] = useState<ItemInfo | "failed" | null>(null);
+  const kind = ITEM_TYPES[item.type];
+  const website =
+    item.type === "wifi" || item.type === "database" ? null : websiteLink(item.address);
+  const codeKey = item.totpKey ? parseLoginCodeKey(item.totpKey) : null;
+
+  const loadInfo = useCallback(
+    () => loadItemInfo(item.id).then(setInfo, () => setInfo("failed")),
+    [item.id],
+  );
+  useEffect(() => {
+    void loadInfo();
+  }, [loadInfo, item.updatedAt]);
+
+  useEffect(() => {
+    let current = true;
+    loadRater().then(
+      (rate) => current && setStrong(rate(item.secret) >= STRONG_ENOUGH),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [item.secret]);
+
+  const report = (action: Parameters<typeof recordUse>[1]) =>
+    recordUse(item.id, action).then(loadInfo, () => {});
+
+  async function copy(what: string, text: string, action?: Parameters<typeof recordUse>[1]) {
+    try {
+      await copySecret(text);
+    } catch {
+      toast.error("Your browser blocked copying. Please try again.");
+      return;
+    }
+    toast.success(`${what} copied`, {
+      description: clearNote(),
+    });
+    if (action) void report(action);
+  }
+
+  return (
+    <div className="grid gap-5">
+      <Link
+        href={`/passwords?space=${space.id}`}
+        className="max-w-full justify-self-start truncate text-sm font-semibold text-primary hover:underline"
+      >
+        ← {space.name}
+      </Link>
+      <div className="flex flex-wrap items-start gap-6">
+        <section className="min-w-0 flex-[999_1_min(100%,520px)] rounded-[20px] border bg-card p-5 sm:p-7">
+          <div className="flex flex-wrap items-center gap-4 pb-2">
+            <span
+              aria-hidden
+              className={cn(
+                "flex size-15 shrink-0 items-center justify-center rounded-[18px] text-[22px] font-extrabold",
+                color,
+              )}
+            >
+              {initials(item.name)}
+            </span>
+            <div className="min-w-50 flex-1">
+              <h1 className="text-[26px] leading-tight font-extrabold break-words">{item.name}</h1>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <Badge variant="outline" className="max-w-full bg-muted">
+                  <span className="truncate">{space.name}</span>
+                </Badge>
+                {strong === null ? null : (
+                  <Badge
+                    className={strong ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}
+                  >
+                    {strong ? "Strong" : "Weak"} {kind.secret.toLowerCase()}
+                  </Badge>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {website ? (
+                <a
+                  href={website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={buttonVariants({ variant: "outline", className: "h-10" })}
+                >
+                  Open website <ExternalLink aria-hidden />
+                  <span className="sr-only">in a new tab</span>
+                </a>
+              ) : null}
+              {space.role === "view" ? null : (
+                <Button variant="outline" className="h-10" onClick={onEdit}>
+                  <Pencil aria-hidden /> Edit
+                </Button>
+              )}
+              {space.role === "manage" ? <DeleteItem item={item} /> : null}
+            </div>
+          </div>
+
+          <dl>
+            {item.address ? (
+              <Row
+                label={kind.address}
+                actions={
+                  <CopyButton
+                    label={kind.address}
+                    onCopy={() => copy(kind.address, item.address)}
+                  />
+                }
+              >
+                <span className="text-[17px] break-all">{item.address}</span>
+              </Row>
+            ) : null}
+            {item.username ? (
+              <Row
+                label={kind.username ?? "Username"}
+                actions={
+                  <CopyButton label="username" onCopy={() => copy("Username", item.username)} />
+                }
+              >
+                <span className="text-[17px] break-all">{item.username}</span>
+              </Row>
+            ) : null}
+            <Row
+              label={kind.secret}
+              actions={
+                <>
+                  <Button
+                    variant="outline"
+                    className="h-10"
+                    onClick={() => {
+                      if (!shown) void report("password_viewed");
+                      setShown(!shown);
+                    }}
+                  >
+                    {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                    {shown ? "Hide" : "Show"}
+                  </Button>
+                  <CopyButton
+                    label={kind.secret.toLowerCase()}
+                    onCopy={() => copy(kind.secret, item.secret, "password_copied")}
+                  />
+                </>
+              }
+            >
+              {shown ? (
+                <span className="font-mono text-[17px] break-all whitespace-pre-wrap">
+                  {item.secret}
+                </span>
+              ) : (
+                <span className="font-mono text-[17px]">
+                  <span aria-hidden>••••••••••••••••</span>
+                  <span className="sr-only">Hidden</span>
+                </span>
+              )}
+            </Row>
+            {codeKey ? (
+              <LoginCodeRow
+                key={item.totpKey}
+                codeKey={codeKey}
+                onCopy={(code) => copy("Login code", code, "code_copied")}
+              />
+            ) : null}
+          </dl>
+          {item.notes ? (
+            <div className="border-t pt-4">
+              <h2 className="text-[13px] font-semibold text-muted-foreground">Notes</h2>
+              <p className="mt-1.5 text-base leading-relaxed break-words whitespace-pre-wrap">
+                {item.notes}
+              </p>
+            </div>
+          ) : null}
+        </section>
+        <ItemAside info={info} item={item} space={space} />
+      </div>
+    </div>
+  );
+}
+
+function LoginCodeRow({ codeKey, onCopy }: { codeKey: LoginCode; onCopy: (code: string) => void }) {
+  const { period } = codeKey;
+  const [key] = useState(codeKey);
+  const [state, setState] = useState<{ code: string; left: number } | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    const tick = async () => {
+      const now = Date.now();
+      const code = await loginCode(key, now);
+      if (current) setState({ code, left: key.period - (Math.floor(now / 1000) % key.period) });
+    };
+    void tick();
+    const timer = setInterval(tick, 1000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [key]);
+
+  if (!state) return null;
+  const { code, left } = state;
+  const half = Math.ceil(code.length / 2);
+  const share = (left / period) * 100;
+  return (
+    <Row
+      label="Login code"
+      actions={
+        <>
+          <span
+            role="img"
+            aria-label={`${left} seconds left`}
+            className="flex size-11 items-center justify-center rounded-full"
+            style={{
+              background: `conic-gradient(var(--primary) 0 ${share}%, var(--border) ${share}% 100%)`,
+            }}
+          >
+            <span className="flex size-8.5 items-center justify-center rounded-full bg-card text-xs font-bold">
+              {left}s
+            </span>
+          </span>
+          <CopyButton label="login code" onCopy={() => onCopy(code)} />
+        </>
+      }
+    >
+      <span data-testid="login-code" className="font-mono text-[26px] tracking-[4px]">
+        {code.slice(0, half)} {code.slice(half)}
+      </span>
+    </Row>
+  );
+}
+
+function ItemAside({
+  info,
+  item,
+  space,
+}: {
+  info: ItemInfo | "failed" | null;
+  item: Item;
+  space: Space;
+}) {
+  const { userId } = useOpenVault();
+  if (!info) return null;
+  if (info === "failed") {
+    return (
+      <p className="flex-[1_1_300px] text-sm text-muted-foreground">
+        We couldn’t load who can see this and its activity.
+      </p>
+    );
+  }
+  return (
+    <aside className="grid flex-[1_1_300px] gap-4 lg:max-w-95">
+      <section className="grid gap-3.5 rounded-[20px] border bg-card p-5.5">
+        <h2 className="text-[17px] font-bold">Who can see this</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          <div aria-hidden="true" className="flex -space-x-2">
+            {info.people.slice(0, 3).map((person, index) => (
+              <span
+                key={person.id}
+                title={person.name}
+                className={cn("grid size-10 place-items-center rounded-full border-2 border-card text-sm font-bold", COLORS[index])}
+              >
+                {initials(person.name)}
+              </span>
+            ))}
+            {info.people.length > 3 && (
+              <span className="grid min-w-10 place-items-center rounded-full border-2 border-card bg-muted px-2 text-sm font-bold">
+                +{info.people.length - 3}
+              </span>
+            )}
+          </div>
+          <span className="text-sm text-muted-foreground">
+            {info.people.length} {info.people.length === 1 ? "person" : "people"} with access
+          </span>
+        </div>
+        <ul className="grid gap-2.5">
+          {info.people.map((person) => (
+            <li key={person.id} className="flex items-center justify-between gap-3 text-sm">
+              <span className="min-w-0 truncate font-semibold">
+                {person.name}
+                {person.id === userId ? " (you)" : ""}
+              </span>
+              <span className="shrink-0 text-muted-foreground">Can {person.role}</span>
+            </li>
+          ))}
+        </ul>
+        {space.role === "manage" ? (
+          <div className="grid justify-items-start gap-2 text-sm font-semibold text-primary">
+            <Link href={`/shared/${space.id}`} className="hover:underline">
+              Choose who can see it
+            </Link>
+            <Link href={`/shared/${space.id}?item=${item.id}`} className="hover:underline">
+              Send it to someone outside the team
+            </Link>
+          </div>
+        ) : null}
+      </section>
+      <section className="grid gap-3.5 rounded-[20px] border bg-card p-5.5">
+        <h2 className="text-[17px] font-bold">Recent activity</h2>
+        <Events events={info.activity} />
+        {info.hasMore ? <FullHistory item={item} /> : null}
+      </section>
+    </aside>
+  );
+}
+
+function Events({ events }: { events: ItemInfo["activity"] }) {
+  const { userId } = useOpenVault();
+  return (
+    <ul className="grid gap-3.5">
+      {events.map((event) => (
+        <li key={event.id} className="text-sm leading-snug">
+          <strong>
+            {event.actorId === userId
+              ? "You"
+              : (event.name ?? (event.actorId ? "Someone who left" : "Someone"))}
+          </strong>{" "}
+          {ACTIVITY[event.action] ?? "did something"}
+          <span className="block text-[13px] text-muted-foreground">
+            {new Date(event.at).toLocaleString(undefined, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FullHistory({ item }: { item: Item }) {
+  const [info, setInfo] = useState<ItemInfo | "failed" | null>(null);
+
+  function load(open: boolean) {
+    if (!open) return;
+    setInfo(null);
+    loadItemInfo(item.id, true).then(
+      (result) => setInfo(result ?? "failed"),
+      () => setInfo("failed"),
+    );
+  }
+
+  return (
+    <Dialog onOpenChange={load}>
+      <DialogTrigger
+        render={<Button variant="link" className="h-auto justify-self-start p-0 text-sm" />}
+      >
+        See full history
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="break-words">History of {item.name}</DialogTitle>
+          <DialogDescription>
+            {info && info !== "failed" && info.hasMore
+              ? `The latest ${info.activity.length} things that happened, newest first.`
+              : "Everything that happened, newest first."}
+          </DialogDescription>
+        </DialogHeader>
+        {info === "failed" ? (
+          <p role="alert">We couldn’t load the history. Close this and try again.</p>
+        ) : info ? (
+          <Events events={info.activity} />
+        ) : (
+          <p role="status" className="text-muted-foreground">
+            Loading…
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteItem({ item }: { item: Item }) {
+  const router = useRouter();
+  const { refresh } = useOpenVault();
+  const { error, pending, run } = useSubmit();
+  return (
+    <Dialog>
+      <DialogTrigger render={<Button variant="destructive" className="h-10" />}>
+        <Trash2 aria-hidden /> Delete
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete {item.name}?</DialogTitle>
+          <DialogDescription>
+            Everyone in this space loses it. This can’t be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <FormError>{error}</FormError>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Keep it</DialogClose>
+          <Button
+            variant="destructive"
+            disabled={pending}
+            onClick={() =>
+              run(async () => {
+                const result = await deleteItem(item.id);
+                if (!result.ok) return result.error;
+                toast.success("Item deleted");
+                router.push("/");
+                await refresh();
+              })
+            }
+          >
+            {pending ? "Deleting…" : "Delete for good"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditItem({
+  item: latest,
+  space,
+  onClose,
+}: {
+  item: Item;
+  space: Space;
+  onClose: () => void;
+}) {
+  const { refresh } = useOpenVault();
+  const { error, pending, run } = useSubmit();
+  // The version being edited. If someone else saves meanwhile, the server refuses this one.
+  const [item] = useState(latest);
+  const [draft, setDraft] = useState<Draft>({
+    name: item.name,
+    address: item.address,
+    username: item.username,
+    secret: item.secret,
+    notes: item.notes,
+    totpKey: item.totpKey ?? "",
+  });
+
+  async function save() {
+    const problem = checkDraft(item.type, draft);
+    if (problem) return problem;
+    const details = cleanDraft(draft);
+    const secretChangedAt = details.secret === item.secret ? item.secretChangedAt : timestamp();
+    const sealed = await sealItem({ type: item.type, ...details, secretChangedAt }, space, item.id);
+    const result = await updateItem({
+      id: item.id,
+      keyVersion: sealed.keyVersion,
+      encryptedData: sealed.encryptedData,
+      updatedAt: item.updatedAt,
+    });
+    if (!result.ok) {
+      void refresh();
+      return result.error;
+    }
+    toast.success("Item saved");
+    await refresh();
+    onClose();
+  }
+
+  return (
+    <div className="mx-auto grid max-w-[700px] gap-6">
+      <h1 className="text-3xl font-extrabold tracking-tight break-words">Edit {item.name}</h1>
+      <form
+        className="grid gap-5 rounded-[20px] border bg-card p-5 sm:p-7"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(save);
+        }}
+      >
+        <ItemFields type={item.type} draft={draft} onChange={setDraft} startWithGenerator={false} />
+        {draft.secret !== item.secret ? (
+          <p className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm">
+            Saving replaces the old {ITEM_TYPES[item.type].secret.toLowerCase()} for good. Change it
+            on the site or system first.
+          </p>
+        ) : null}
+        <FormError>{error}</FormError>
+        <div className="flex flex-wrap justify-between gap-3">
+          <Button variant="outline" disabled={pending} onClick={onClose}>
+            Go back
+          </Button>
+          <Button type="submit" disabled={pending}>
+            {pending ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

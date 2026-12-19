@@ -32,6 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# local database
+*.db
+*.db-*
 
 # vercel
 .vercel
@@ -39,3 +44,18 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# AI Folder
+CLAUDE.md
+AGENTS.md
+.claude
+.codex
+
+# secrets saved or exported by accident
+lokso-recovery*.txt
+lokso-backup-codes*.txt
+*.csv
+*.key
+
+# personal Claude Code settings
+.claude/settings.local.json
