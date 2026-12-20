@@ -44,9 +44,12 @@ export async function loadRater(): Promise<Rate> {
   return (password) => assess(password).score;
 }
 
-export type Health = { score: number; affected: number; weak: Item[]; reused: Item[]; old: Item[] };
+/** `checked` is how many entries have a password. With none, the score means nothing. */
+export type Health = { checked: number; score: number; affected: number; weak: Item[]; reused: Item[]; old: Item[] };
 
-export function checkHealth(items: Item[], rate: Rate, now = Date.now()): Health {
+export function checkHealth(all: Item[], rate: Rate, now = Date.now()): Health {
+  // A server that uses an SSH key has no password to judge.
+  const items = all.filter((item) => item.secret);
   const uses = new Map<string, number>();
   for (const { secret } of items) uses.set(secret, (uses.get(secret) ?? 0) + 1);
 
@@ -60,6 +63,7 @@ export function checkHealth(items: Item[], rate: Rate, now = Date.now()): Health
   );
   const total = points.reduce<number>((sum, value) => sum + value, 0);
   return {
+    checked: items.length,
     score: items.length ? Math.round(total / items.length) : 100,
     affected: points.filter((value) => value < 100).length,
     weak,

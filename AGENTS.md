@@ -17,6 +17,8 @@ This team vault stores passwords, API keys and login codes. An item is a saved s
 - Trace browser key state through `components/vault-provider.tsx` and `lib/crypto/`. Keep master passwords, decrypted items and unwrapped vault keys in the browser. Preserve lock and sign-out cleanup.
 - Check `lib/auth/` for session, confirmation, rate limit and two-step checks. Keep Server Function logging disabled. Never include credentials, proofs, private link fragments or decrypted data in logs, fixtures or reports. Use synthetic fixtures and consult `.env.example` for setting names.
 - Space roles are cumulative. View permits reading and copying, edit adds creation and updates, and manage adds deletion and membership changes. Test denied operations alongside allowed ones.
+- For server-side access checks, reuse `findSpace` and `findItem` in `lib/spaces.ts`. Pass the signed-in user's ID and every role allowed for the operation. Both helpers check team membership and access expiry.
+- When changing vault access, review `accessWindow` and `lostAccess` in `lib/vault-access.ts`. Cover session and membership expiry, revoked access, role changes and key rotation in regression tests.
 - Use `getDb()` from `@/db` only on the server. For schema changes, edit `db/schema.ts`, run `npm run db:generate` and review SQL and metadata in `db/migrations`. Verify the intended database before `npm run db:migrate`. Never apply remote migrations as a routine check.
 
 ## Verification

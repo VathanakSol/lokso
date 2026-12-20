@@ -30,7 +30,7 @@ export const peopleIn = ({ memberCount }: Pick<Space, "memberCount">) =>
 export function searchItems(items: Item[], spaceNames: Map<string, string>, query: string) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return items.filter((item) => {
-    const text = [item.name, item.address, item.username, spaceNames.get(item.spaceId) ?? ""]
+    const text = [item.name, item.address, item.username, item.environment ?? "", item.tags ?? "", spaceNames.get(item.spaceId) ?? ""]
       .join(" ")
       .toLowerCase();
     return words.every((word) => text.includes(word));

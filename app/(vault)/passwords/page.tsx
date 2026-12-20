@@ -8,11 +8,11 @@ export const metadata: Metadata = { title: "Passwords · Lokso" };
 export const instant = false;
 
 export default async function Page({ searchParams }: PageProps<"/passwords">) {
-  const { space } = await searchParams;
+  const { space, favorites } = await searchParams;
   const spaceId = typeof space === "string" ? space : "";
   return (
     <ForgetOnLeave>
-      <Passwords key={spaceId} firstSpaceId={spaceId} />
+      <Passwords key={spaceId + ":" + (favorites === "1")} firstSpaceId={spaceId} favoritesOnly={favorites === "1"} />
     </ForgetOnLeave>
   );
 }

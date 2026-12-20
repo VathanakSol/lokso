@@ -6,9 +6,11 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { safely } from "@/db/safely";
 import {
+  accessRequests,
   auditEvents,
   contacts,
   items,
+  phoneResets,
   sessions,
   shareLinks,
   spaceKeys,
@@ -18,6 +20,8 @@ import {
 } from "@/db/schema";
 import { confirmIdentity } from "@/lib/auth/confirm";
 import { stillConfirmed } from "@/lib/auth/credentials";
+import { emailOwner } from "@/lib/auth/notify";
+import { openResets, RESET_WAIT, RESET_WINDOW } from "@/lib/auth/phone-reset";
 import {
   currentTokenHash,
   getSessionUser,
@@ -28,7 +32,7 @@ import { listDevices, revokeDevices } from "@/db/session-devices";
 import { ACTIVITY_KINDS, type ActivityKind, FAILED_ACTIONS } from "@/lib/activity";
 import { ALERT_ACTIONS, ALERT_DAYS, type AlertData, MOST_TRIES } from "@/lib/alerts";
 import { isId } from "@/lib/input";
-import { notExpired, type Reader } from "@/lib/spaces";
+import { findItem, notExpired, type Reader } from "@/lib/spaces";
 
 // Every export here is a public endpoint: each one checks the session and the role itself.
 
@@ -110,7 +114,12 @@ export const loadAlerts = safely(
       .where(and(eq(spaceMembers.userId, user.id), notExpired()));
     const [[session], account, unfinished, links, failed, guessed] = await Promise.all([
       db.select({ id: sessions.publicId }).from(sessions).where(eq(sessions.tokenHash, hash)),
-      newest(and(eq(auditEvents.actorId, user.id), inArray(auditEvents.action, ALERT_ACTIONS))),
+      newest(
+        or(
+          and(eq(auditEvents.actorId, user.id), inArray(auditEvents.action, ALERT_ACTIONS)),
+          and(eq(auditEvents.subjectId, user.id), eq(auditEvents.action, "phone_reset_approved")),
+        ),
+      ),
       newest(
         and(
           eq(auditEvents.actorId, user.id),
@@ -204,6 +213,8 @@ export const loadActivity = safely(
         and(
           or(
             inArray(auditEvents.spaceId, mySpaces),
+            // The space is gone, so each person who was in it has their own event.
+            and(eq(auditEvents.action, "space_deleted"), eq(auditEvents.subjectId, user.id)),
             and(
               isNull(auditEvents.spaceId),
               user.isAdmin ? undefined : eq(auditEvents.actorId, user.id),
@@ -225,6 +236,98 @@ export const loadActivity = safely(
       events: rows.slice(0, PAGE).map((row) => ({ ...row, at: row.at.getTime() })),
       more: rows.length > PAGE,
     };
+  },
+);
+
+// --- Teammates who lost their phone and backup codes. Admins only. ---
+
+export const loadPhoneResets = safely(async () => {
+  const user = await getSessionUser("active");
+  if (!user?.isAdmin) return null;
+  return (await openResets(user.id)).map((each) => ({
+    ...each,
+    askedAt: each.askedAt.getTime(),
+    readyAt: each.readyAt?.getTime() ?? null,
+  }));
+});
+export type PhoneReset = NonNullable<Awaited<ReturnType<typeof loadPhoneResets>>>[number];
+
+const RESET_CHANGED = "This request has changed. Close this and look again.";
+
+/** `codeStart` is what the admin compared, so a newer request cannot be approved by mistake. */
+export const approvePhoneReset = safely(
+  async (userId: string, codeStart: string, authKey: string, code: string): Promise<Result> => {
+    if (!isId(userId) || typeof codeStart !== "string") return fail(INVALID);
+    const signedIn = await getSessionUser("active");
+    if (!signedIn) return fail(SIGNED_OUT);
+    if (!signedIn.isAdmin) return fail(NOT_ADMIN);
+    if (userId === signedIn.id) return fail("Another admin has to approve yours.");
+    const confirmed = await confirmIdentity(authKey, code);
+    if (!("user" in confirmed)) return confirmed;
+    const { user } = confirmed;
+    const result = await getDb().transaction(async (tx): Promise<Result> => {
+      if (!(await stillConfirmed(tx, user))) return fail(SIGNED_OUT);
+      const [person] = await tx
+        .select({ credentialVersion: users.credentialVersion })
+        .from(users)
+        .where(and(eq(users.id, userId), isNull(users.removedAt)));
+      if (!person) return fail(RESET_CHANGED);
+      const readyAt = new Date(Date.now() + RESET_WAIT);
+      const expiresAt = new Date(readyAt.getTime() + RESET_WINDOW);
+      const approved = await tx
+        .update(phoneResets)
+        .set({ approvedBy: user.id, readyAt, expiresAt })
+        .where(
+          and(
+            eq(phoneResets.userId, userId),
+            eq(phoneResets.codeStart, codeStart),
+            eq(phoneResets.credentialVersion, person.credentialVersion),
+            isNull(phoneResets.readyAt),
+            gt(phoneResets.expiresAt, new Date()),
+          ),
+        )
+        .returning({ userId: phoneResets.userId });
+      if (!approved.length) return fail(RESET_CHANGED);
+      await tx.insert(auditEvents).values({
+        actorId: user.id,
+        subjectId: userId,
+        action: "phone_reset_approved",
+        source: "server",
+      });
+      return { ok: true };
+    });
+    if (result.ok) emailOwner(userId, "phone_reset_approved");
+    return result;
+  },
+);
+
+/** Also stops one that was approved, until it is used. */
+export const declinePhoneReset = safely(
+  async (userId: string, codeStart: string): Promise<Result> => {
+    if (!isId(userId) || typeof codeStart !== "string") return fail(INVALID);
+    const user = await getSessionUser("active");
+    if (!user) return fail(SIGNED_OUT);
+    if (!user.isAdmin) return fail(NOT_ADMIN);
+    return getDb().transaction(async (tx) => {
+      const ended = await tx
+        .delete(phoneResets)
+        .where(
+          and(
+            eq(phoneResets.userId, userId),
+            eq(phoneResets.codeStart, codeStart),
+            ne(phoneResets.userId, user.id),
+          ),
+        )
+        .returning({ userId: phoneResets.userId });
+      if (!ended.length) return fail(RESET_CHANGED);
+      await tx.insert(auditEvents).values({
+        actorId: user.id,
+        subjectId: userId,
+        action: "phone_reset_declined",
+        source: "server",
+      });
+      return { ok: true };
+    });
   },
 );
 
@@ -313,11 +416,182 @@ async function planDeparture(db: Reader, userId: string, adminId: string) {
   return { leaving, stuck, heirs, version };
 }
 
-export type Departure = {
-  /** Passwords they used or changed, in spaces this admin can open. */
-  used: { itemId: string; at: number }[];
+type Used = {
+  /**
+   * Passwords they used or changed, in spaces this admin can open, latest first. Without the time:
+   * it may be from before the item was moved here, out of a space this admin cannot see.
+   */
+  used: { itemId: string }[];
   /** How many more there are in spaces this admin cannot open. */
   usedElsewhere: number;
+  /** How many more were deleted since. They may still work on the real sites. */
+  usedDeleted: number;
+};
+
+/** What each of these people used, as far as this admin may know. */
+async function usedBy(db: Reader, userIds: string[], adminId: string): Promise<Map<string, Used>> {
+  const [touched, made, mySpaces] = await Promise.all([
+    db
+      .select({
+        userId: auditEvents.actorId,
+        itemId: items.id,
+        // Null when the item was deleted.
+        spaceId: items.spaceId,
+        at: sql<number>`max(${auditEvents.createdAt})`,
+      })
+      .from(auditEvents)
+      .leftJoin(items, eq(items.id, auditEvents.itemId))
+      .where(
+        and(
+          inArray(auditEvents.actorId, userIds),
+          isNotNull(auditEvents.itemId),
+          inArray(auditEvents.action, [
+            "item_created",
+            "item_updated",
+            "item_moved_out",
+            "password_copied",
+            "password_viewed",
+            "code_copied",
+            "key_copied",
+            "key_viewed",
+            "link_created",
+          ]),
+        ),
+      )
+      .groupBy(auditEvents.actorId, auditEvents.itemId),
+    db
+      .select({
+        userId: items.createdBy,
+        itemId: items.id,
+        spaceId: items.spaceId,
+        at: items.createdAt,
+      })
+      .from(items)
+      .where(inArray(items.createdBy, userIds)),
+    db
+      .select({ id: spaceMembers.spaceId })
+      .from(spaceMembers)
+      .where(and(eq(spaceMembers.userId, adminId), notExpired())),
+  ]);
+  const mine = new Set(mySpaces.map((space) => space.id));
+  return new Map(
+    userIds.map((userId) => {
+      const theirs = touched.filter((each) => each.userId === userId);
+      const events = theirs.flatMap(({ itemId, spaceId, at }) =>
+        itemId && spaceId ? [{ itemId, spaceId, at }] : [],
+      );
+      const listed = new Set(events.map((each) => each.itemId));
+      const all = [
+        ...events,
+        ...made
+          .filter((each) => each.userId === userId && !listed.has(each.itemId))
+          .map((each) => ({ ...each, at: each.at.getTime() })),
+      ];
+      const visible = all.filter((each) => mine.has(each.spaceId));
+      return [
+        userId,
+        {
+          used: visible.sort((a, b) => b.at - a.at).map(({ itemId }) => ({ itemId })),
+          usedElsewhere: all.length - visible.length,
+          usedDeleted: theirs.length - events.length,
+        },
+      ];
+    }),
+  );
+}
+
+export type ChangeList = Used & {
+  id: string;
+  name: string;
+  removedAt: number;
+  /** The latest tick, or removal of one, for each item since then. */
+  ticks: { itemId: string; done: boolean; at: number }[];
+  /** They asked for a backup of a whole space, which holds more than the list does. */
+  madeBackup: boolean;
+};
+
+/** For each person removed from the team, the passwords they knew. Admins only. */
+export const loadChangeLists = safely(async (): Promise<ChangeList[] | null> => {
+  const user = await getSessionUser("active");
+  if (!user?.isAdmin) return null;
+  const db = getDb();
+  const people = await db
+    .select({ id: users.id, name: users.name, removedAt: users.removedAt })
+    .from(users)
+    .where(isNotNull(users.removedAt))
+    .orderBy(desc(users.removedAt));
+  if (!people.length) return [];
+  const ids = people.map((person) => person.id);
+  const [used, ticks, backups] = await Promise.all([
+    usedBy(db, ids, user.id),
+    db
+      .select({
+        userId: auditEvents.subjectId,
+        itemId: auditEvents.itemId,
+        action: auditEvents.action,
+        at: auditEvents.createdAt,
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          inArray(auditEvents.subjectId, ids),
+          inArray(auditEvents.action, ["change_checked", "change_unchecked"]),
+        ),
+      )
+      .orderBy(auditEvents.createdAt, sql`rowid`),
+    db
+      .selectDistinct({ userId: auditEvents.actorId })
+      .from(auditEvents)
+      .where(and(inArray(auditEvents.actorId, ids), eq(auditEvents.action, "backup_authorized"))),
+  ]);
+  return people.flatMap(({ id, name, removedAt }) => {
+    if (!removedAt) return [];
+    const latest = new Map<string, { done: boolean; at: number }>();
+    for (const tick of ticks) {
+      // Someone let back in and removed again may have seen the newer password too.
+      if (tick.userId !== id || !tick.itemId || tick.at < removedAt) continue;
+      latest.set(tick.itemId, { done: tick.action === "change_checked", at: tick.at.getTime() });
+    }
+    const list = used.get(id)!;
+    const visible = new Set(list.used.map((each) => each.itemId));
+    return [{
+      id, name, removedAt: removedAt.getTime(), ...list,
+      ticks: [...latest].flatMap(([itemId, tick]) => (visible.has(itemId) ? [{ itemId, ...tick }] : [])),
+      madeBackup: backups.some((each) => each.userId === id),
+    }];
+  });
+});
+
+/** Ticks a password off someone's list, or puts it back. It stays in the activity log. */
+export const checkChange = safely(
+  async (userId: string, itemId: string, done: boolean): Promise<Result> => {
+    if (!isId(userId) || !isId(itemId) || typeof done !== "boolean") return fail(INVALID);
+    const user = await getSessionUser("active");
+    if (!user) return fail(SIGNED_OUT);
+    if (!user.isAdmin) return fail(NOT_ADMIN);
+    return getDb().transaction(async (tx) => {
+      const [person] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, userId), isNotNull(users.removedAt)));
+      const item =
+        (await findItem(itemId, user.id, ["view", "edit", "manage"], tx)) ??
+        (await findItem(itemId, user.id, ["manage"], tx, "trash"));
+      if (!person || !item) return fail("This list has changed. Please reload the page.");
+      await tx.insert(auditEvents).values({
+        actorId: user.id,
+        spaceId: item.spaceId,
+        itemId,
+        subjectId: userId,
+        action: done ? "change_checked" : "change_unchecked",
+        source: "server",
+      });
+      return { ok: true };
+    });
+  },
+);
+
+export type Departure = Used & {
   /** Who takes over spaces that would have no manager. */
   heirs: { id: string; name: string; spaces: number }[];
   /** Spaces nobody can take over. */
@@ -331,51 +605,12 @@ export const loadDeparture = safely(async (userId: string): Promise<Departure | 
   const user = await getSessionUser("active");
   if (!user?.isAdmin) return null;
   const db = getDb();
-  const [events, made, mySpaces, plan] = await Promise.all([
-    db
-      .select({
-        itemId: items.id,
-        spaceId: items.spaceId,
-        at: sql<number>`max(${auditEvents.createdAt})`,
-      })
-      .from(auditEvents)
-      .innerJoin(items, eq(items.id, auditEvents.itemId))
-      .where(
-        and(
-          eq(auditEvents.actorId, userId),
-          inArray(auditEvents.action, [
-            "item_created",
-            "item_updated",
-            "password_copied",
-            "password_viewed",
-            "code_copied",
-            "link_created",
-          ]),
-        ),
-      )
-      .groupBy(items.id),
-    db
-      .select({ itemId: items.id, spaceId: items.spaceId, at: items.createdAt })
-      .from(items)
-      .where(eq(items.createdBy, userId)),
-    db
-      .select({ id: spaceMembers.spaceId })
-      .from(spaceMembers)
-      .where(and(eq(spaceMembers.userId, user.id), notExpired())),
+  const [used, plan] = await Promise.all([
+    usedBy(db, [userId], user.id),
     planDeparture(db, userId, user.id),
   ]);
-  const listed = new Set(events.map((each) => each.itemId));
-  const used = [
-    ...events,
-    ...made
-      .filter((each) => !listed.has(each.itemId))
-      .map((each) => ({ ...each, at: each.at.getTime() })),
-  ];
-  const mine = new Set(mySpaces.map((space) => space.id));
-  const visible = used.filter((each) => mine.has(each.spaceId));
   return {
-    used: visible.sort((a, b) => b.at - a.at).map(({ itemId, at }) => ({ itemId, at })),
-    usedElsewhere: used.length - visible.length,
+    ...used.get(userId)!,
     heirs: [...new Map(plan.heirs.map((each) => [each.userId, each.name]))].map(([id, name]) => ({
       id,
       name,
@@ -426,6 +661,7 @@ export const removePerson = safely(
         )
         .returning({ id: users.id });
       if (!removed.length) return fail("That person can’t be removed. Reload the page to check.");
+      await tx.delete(accessRequests).where(eq(accessRequests.userId, userId));
       await tx.delete(sessions).where(eq(sessions.userId, userId));
       // Links from every space, including the ones only they could see.
       await tx.delete(shareLinks).where(eq(shareLinks.createdBy, userId));

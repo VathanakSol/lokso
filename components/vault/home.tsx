@@ -1,13 +1,16 @@
 "use client";
 
-import { LockKeyhole, Plus } from "lucide-react";
+import { FileUp, LockKeyhole, Share2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ExpirationNotice } from "./expiration";
 import { useOpenVault } from "@/components/vault-provider";
+import { inOrder } from "@/lib/library";
+import { useLibrary } from "./library";
 import { cn } from "@/lib/utils";
 import { COLORS, colorsFor, peopleIn, searchItems } from "./display";
-import { HealthPanel } from "./health-panel";
+import { HealthLine, HealthPanel, useHealth } from "./health-panel";
 import { ItemCard } from "./item-card";
 import { MakePasswordDialog } from "./make-password-dialog";
 import { NewSpaceDialog } from "./new-space-dialog";
@@ -34,50 +37,50 @@ export function Home({ name }: { name: string }) {
   const { contents } = useOpenVault();
   const { items, spaces, unreadable } = contents;
   const [query, setQuery] = useState("");
-  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const health = useHealth(items);
 
   const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
   const spaceName = (id: string) => spaceNames.get(id) ?? "";
   const colorOf = colorsFor(items);
 
-  const matches = searchItems(items, spaceNames, query).filter(
-    (item) => !spaceId || item.spaceId === spaceId,
-  );
-  const filtering = query.trim() !== "" || spaceId !== null;
-  const shown = filtering ? matches : matches.slice(0, RECENT);
-  const title = spaceId
-    ? spaceName(spaceId)
-    : filtering
-      ? "Search results"
-      : "Recently used";
+  const matches = searchItems(items, spaceNames, query);
+  const filtering = query.trim() !== "";
+  const { state } = useLibrary();
+  const favorites = inOrder(items, state.favorites);
+  const recent = inOrder(items, state.recent);
+  const shown = filtering ? matches : (recent.length ? recent : items).slice(0, RECENT);
+  const title = filtering
+    ? "Search results"
+    : recent.length ? "Recently accessed" : "Your passwords";
 
   return (
-    <div className="grid grid-cols-1 gap-8">
+    <div className="grid grid-cols-1 gap-6 sm:gap-8">
       <section className="grid grid-cols-1 gap-4.5">
-        <div className="grid grid-cols-1 gap-1.5">
-          <h1 className="text-[32px] leading-tight font-extrabold tracking-tight break-words">
-            {greeting()}, {name}
-          </h1>
-          <p className="text-[17px] text-muted-foreground">
-            What do you need today? Search for any system, account or key.
-          </p>
-        </div>
+        <h1 className="text-[26px] leading-tight font-extrabold tracking-tight break-words sm:text-[32px]">
+          {greeting()}, {name.trim().split(/\s+/)[0]}
+        </h1>
         <SearchBox value={query} onChange={setQuery} />
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/add" className={buttonVariants({ variant: "secondary" })}>
-            <Plus aria-hidden /> Add a password
-          </Link>
+        <div className="flex flex-wrap gap-2">
           <MakePasswordDialog />
-          <Link href="/shared" className={buttonVariants({ variant: "outline" })}>
-            Share safely with someone
+          <Link
+            href="/shared"
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-10")}
+          >
+            <Share2 aria-hidden className="max-sm:hidden" /> Share
           </Link>
-          <Link href="/import" className={buttonVariants({ variant: "outline" })}>
-            Import from a file
+          <Link
+            href="/import"
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-10")}
+          >
+            <FileUp aria-hidden className="max-sm:hidden" /> Import
+            <span className="sr-only"> from a file</span>
           </Link>
         </div>
       </section>
 
       <SecurityAlerts />
+      <ExpirationNotice items={items} />
+      <HealthLine health={health} />
 
       {contents.pending.length ? (
         <p className="rounded-[14px] border border-violet-300 bg-card px-4 py-3 text-sm">
@@ -98,28 +101,31 @@ export function Home({ name }: { name: string }) {
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="grid grid-cols-1 gap-8">
+          {!filtering && favorites.length > 0 && (
+            <section>
+              <Heading title="Favorites">
+                <Link href="/passwords?favorites=1" className="text-sm font-semibold text-primary hover:underline">
+                  All favorites ({favorites.length})
+                </Link>
+              </Heading>
+              <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3.5">
+                {favorites.slice(0, RECENT).map(item => (
+                  <ItemCard key={item.id} item={item} space={spaceName(item.spaceId)} color={colorOf.get(item.id)!} />
+                ))}
+              </ul>
+            </section>
+          )}
           <section>
             <Heading title={title}>
-              {spaceId ? (
-                <Link
-                  href={`/shared/${spaceId}`}
-                  className="mr-auto text-sm font-semibold text-primary hover:underline"
-                >
-                  Who can see it?
-                </Link>
-              ) : null}
               {filtering ? (
                 <Button
                   variant="link"
                   className="h-auto p-0 text-sm"
-                  onClick={() => {
-                    setQuery("");
-                    setSpaceId(null);
-                  }}
+                  onClick={() => setQuery("")}
                 >
                   Back to recent
                 </Button>
-              ) : items.length > RECENT ? (
+              ) : items.length > shown.length ? (
                 <Link
                   href="/passwords"
                   className="text-sm font-semibold text-primary hover:underline"
@@ -129,7 +135,7 @@ export function Home({ name }: { name: string }) {
               ) : null}
             </Heading>
             {shown.length ? (
-              <ul className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-2 min-[70rem]:grid-cols-3">
+              <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3.5">
                 {shown.map((item) => (
                   <ItemCard
                     key={item.id}
@@ -145,7 +151,11 @@ export function Home({ name }: { name: string }) {
                   "Nothing matches. Try another word."
                 ) : (
                   <>
-                    No passwords yet. Add your first one to see it here.{" "}
+                    No passwords yet.{" "}
+                    <Link href="/add" className="font-semibold text-primary hover:underline">
+                      Add your first one
+                    </Link>{" "}
+                    to see it here.{" "}
                     <Link href="/welcome" className="font-semibold text-primary hover:underline">
                       How to get started
                     </Link>
@@ -165,12 +175,10 @@ export function Home({ name }: { name: string }) {
                   const total = items.filter((item) => item.spaceId === space.id).length;
                   return (
                     <li key={space.id} className="min-w-0">
-                      <button
-                        type="button"
-                        aria-pressed={spaceId === space.id}
-                        onClick={() => setSpaceId(spaceId === space.id ? null : space.id)}
+                      <Link
+                        href={`/passwords?space=${space.id}`}
                         className={cn(
-                          "grid w-full gap-2.5 rounded-[20px] p-4.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-primary",
+                          "grid w-full gap-2.5 rounded-[20px] p-4.5 outline-none hover:ring-2 hover:ring-violet-300 focus-visible:ring-3 focus-visible:ring-ring/50",
                           COLORS[index % COLORS.length],
                         )}
                       >
@@ -181,7 +189,7 @@ export function Home({ name }: { name: string }) {
                           {space.name}
                         </strong>
                         <span className="text-[13px] text-foreground/75">{peopleIn(space)}</span>
-                      </button>
+                      </Link>
                     </li>
                   );
                 })}
@@ -194,9 +202,13 @@ export function Home({ name }: { name: string }) {
           </section>
         </div>
 
-        <aside className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 lg:grid-cols-1">
-          {items.length ? <HealthPanel items={items} /> : null}
-          <section className="flex gap-3.5 rounded-[20px] bg-foreground p-5.5 text-white only:col-span-full">
+        {/* On small screens HealthLine, near the top, takes the place of the panel. */}
+        {items.length ? (
+          <aside className="max-lg:hidden">
+            <HealthPanel health={health} />
+          </aside>
+        ) : (
+          <aside className="flex gap-3.5 rounded-[20px] bg-foreground p-5.5 text-white">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary">
               <LockKeyhole className="size-5" aria-hidden />
             </span>
@@ -207,8 +219,8 @@ export function Home({ name }: { name: string }) {
                 it.
               </p>
             </div>
-          </section>
-        </aside>
+          </aside>
+        )}
       </div>
     </div>
   );

@@ -12,9 +12,9 @@ const NEW_SPACE = "new";
 type SpaceKey = Pick<Space, "id" | "keyVersion" | "key">;
 
 /** The choice of where to save something: a space the user can add to, or a new one. */
-export function useSpaceChoice() {
+export function useSpaceChoice(exclude?: string) {
   const { userId, accountKey, contents } = useOpenVault();
-  const spaces = contents.spaces.filter((space) => space.role !== "view");
+  const spaces = contents.spaces.filter((space) => space.role !== "view" && space.id !== exclude);
   const [choice, setChoice] = useState(spaces[0]?.id ?? NEW_SPACE);
   const [name, setName] = useState(spaces.length ? "" : "Personal");
   // Kept if the next step fails after the space was made, so a retry reuses it.

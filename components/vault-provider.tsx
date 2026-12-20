@@ -197,8 +197,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     return listenForExtension(vault.userId, contents, () => {
       checkIdle.current();
       return current.current === vault ? access.current : null;
-    });
-  }, [vault, contents, loadFailed]);
+    }, refresh);
+  }, [vault, contents, loadFailed, refresh]);
 
   const value = useMemo(
     () => ({ vault, contents, loadFailed, unlock, lock, refresh }),

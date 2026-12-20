@@ -29,7 +29,10 @@ import {
 import { BACKUP_CODES_HELP, BackupCodesStep } from "@/components/auth/save-step";
 import { type TotpSetup, TotpSetupStep } from "@/components/auth/totp-setup-step";
 import { Button } from "@/components/ui/button";
+import { useOpenVault } from "@/components/vault-provider";
 import { derivePasswordKeys, rewrapForPassword } from "@/lib/crypto/keys";
+import { forgetDeviceUnlock } from "@/lib/device-unlock";
+import { DeviceUnlockSetting } from "./device-unlock";
 
 type Task = "codes" | "phone" | "password";
 type Confirmed = { password: string; wrappingKey: CryptoKey; userId: string; wrappedAccountKey: string };
@@ -37,10 +40,12 @@ type Confirmed = { password: string; wrappingKey: CryptoKey; userId: string; wra
 const panel = "grid gap-5 rounded-[20px] border bg-card p-5 sm:p-7";
 
 export function Account({
+  email,
   isAdmin,
   backupCodesLeft,
   emailsInvites,
 }: {
+  email: string;
   isAdmin: boolean;
   backupCodesLeft: number;
   /** Whether the server emails invites, or the admin sends the link. */
@@ -151,6 +156,7 @@ export function Account({
           Change master password
         </Button>
       </section>
+      <DeviceUnlockSetting email={email} />
       <section className={panel}>
         <div className="grid gap-1.5">
           <h2 className="text-lg font-bold">Backup codes</h2>
@@ -182,6 +188,7 @@ export function Account({
 }
 
 function ChangePassword({ onDone }: { onDone: () => void }) {
+  const { userId } = useOpenVault();
   const { error, pending, run } = useSubmit();
   const [next, setNext] = useState<NewPassword>({ password: "", repeat: "" });
   const [chosen, setChosen] = useState(false);
@@ -201,7 +208,8 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         }}
       >
         <StepHeading title="Choose a new master password">
-          You’ll be signed out on all your other devices. Your recovery key stays the same.
+          You’ll be signed out on all your other devices, and face unlock turns off. Your recovery key
+          stays the same.
         </StepHeading>
         <NewPasswordFields value={next} onChange={setNext} />
         <FormError>{error}</FormError>
@@ -221,8 +229,8 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         }
         let keys;
         try {
-          const { wrappingKey, wrappedAccountKey, userId } = current;
-          keys = await rewrapForPassword(wrappingKey, wrappedAccountKey, userId, next.password);
+          const { wrappingKey, wrappedAccountKey } = current;
+          keys = await rewrapForPassword(wrappingKey, wrappedAccountKey, current.userId, next.password);
         } catch {
           return "That master password isn’t right.";
         }
@@ -230,9 +238,11 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         try {
           result = await changePassword(authKey, code, keys);
         } catch {
+          forgetDeviceUnlock(userId);
           return "We couldn’t tell if that worked. Your password may have changed, so next time try the new one first.";
         }
         if (!result.ok) return result.error;
+        forgetDeviceUnlock(userId);
         onDone();
       }}
     />
@@ -265,6 +275,7 @@ export function ConfirmIdentity({
       <CodeForm
         submitLabel="Continue"
         allowBackupCode
+        ready={password !== ""}
         onCode={async (code) => {
           if (!password) return "Please enter your master password.";
           const data = await getUnlockData();

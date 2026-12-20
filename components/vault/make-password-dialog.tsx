@@ -1,5 +1,6 @@
 "use client";
 
+import { WandSparkles } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +21,9 @@ export function MakePasswordDialog() {
       // A new one each time, and none kept after closing.
       onOpenChange={(open) => setPassword(open ? generatePassword(DEFAULT_OPTIONS) : "")}
     >
-      <DialogTrigger render={<Button variant="outline" />}>Make a strong password</DialogTrigger>
+      <DialogTrigger render={<Button variant="outline" size="sm" className="h-10" />}>
+        <WandSparkles aria-hidden className="max-sm:hidden" /> Make a password
+      </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Make a strong password</DialogTitle>

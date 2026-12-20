@@ -12,8 +12,14 @@ import { LOCK_MINUTES, type Preferences, setPreferences, usePreferences } from "
 import { cn } from "@/lib/utils";
 import { ActivityLog } from "./activity-log";
 import { ActiveSessions } from "./active-sessions";
+import { LeakCheck, useLeakCheck } from "./leak-check";
 import { ItemNames, plural, ScoreRing, useHealth } from "./health-panel";
 import { RemovePerson } from "./remove-person";
+import { useReminders } from "./expiration";
+import { BackupPanel } from "./backup-panel";
+import { ChangeLists } from "./change-lists";
+import { useBackupsDue } from "./notifications";
+import { PhoneResets } from "./phone-resets";
 import { SecurityAlerts } from "./security-alerts";
 
 type Task = {
@@ -28,13 +34,27 @@ type Task = {
 export function Security({
   isAdmin,
   backupCodesLeft,
+  emailOn,
 }: {
   isAdmin: boolean;
   backupCodesLeft: number;
+  emailOn: boolean;
 }) {
   const { contents } = useOpenVault();
   const health = useHealth(contents.items);
-  const tasks: Task[] = [];
+  const leaks = useLeakCheck(contents.items);
+  const leaked = leaks.leaked.length;
+  const due = useReminders(contents.items);
+  const unsaved = useBackupsDue();
+  const tasks: Task[] = due.map(({ item, date, days, message }, index) => ({
+    key: index === 0 ? "expiration" : "expiration-" + item.id,
+    title: item.name,
+    detail: [message, date, item.environment, contents.spaces.find(s => s.id === item.spaceId)?.name]
+      .filter(Boolean).join(" · "),
+    href: `/items/${item.id}`,
+    action: "Review",
+    color: days <= 0 ? "bg-red-50" : "bg-amber-50",
+  }));
 
   for (const space of contents.spaces) {
     if (!space.needsNewKey || space.role !== "manage") continue;
@@ -56,6 +76,17 @@ export function Security({
       detail: "Without them, losing your phone locks you out",
       action: "Make new codes",
       href: "/account",
+      color: "bg-amber-50",
+    });
+  }
+  if (unsaved.length) {
+    tasks.push({
+      key: "backup",
+      title: `${plural(unsaved.length, "space needs", "spaces need")} a new backup`,
+      detail: unsaved.slice(0, 3).map(({ name, message }) => `${name}: ${message.toLowerCase()}`).join(" · ") +
+        (unsaved.length > 3 ? ` · and ${unsaved.length - 3} more` : ""),
+      action: "See backups",
+      href: "/security#backups",
       color: "bg-amber-50",
     });
   }
@@ -103,24 +134,28 @@ export function Security({
   useEffect(() => {
     if (!ready) return;
     const target = window.location.hash.slice(1);
-    if (["weak", "reused", "old"].includes(target)) {
+    if (["weak", "reused", "old", "expiration", "backups"].includes(target)) {
       document.getElementById(target)?.scrollIntoView({ block: "center" });
     }
   }, [ready]);
 
+  const nothing = !contents.items.length || loaded?.checked === 0;
   return (
     <div className="grid grid-cols-1 gap-6">
       <SecurityAlerts />
+      {isAdmin ? <PhoneResets emailOn={emailOn} /> : null}
       <section className="flex flex-col items-center gap-4 rounded-[20px] border bg-card p-5 text-center sm:flex-row sm:gap-7 sm:p-6 sm:text-left">
-        {loaded ? (
+        {contents.items.length && nothing ? null : loaded ? (
           <ScoreRing score={loaded.score} large />
         ) : health === "failed" ? null : (
           <Skeleton className="size-30 rounded-full" />
         )}
         <div className="min-w-0 sm:flex-1">
           <h1 className="text-[28px] leading-tight font-extrabold tracking-tight">
-            {!contents.items.length
+            {nothing
               ? "Nothing to check yet"
+              : leaked
+                ? "Some passwords were leaked"
               : !loaded
                 ? "Your security"
                 : loaded.score >= 80
@@ -134,8 +169,12 @@ export function Security({
           <p className="mt-1.5 text-muted-foreground">
             {health === "failed"
               ? "We couldn’t check your passwords. Please reload the page."
-              : !contents.items.length
-                ? "Add a password and we’ll tell you how safe it is."
+              : nothing
+                ? contents.items.length
+                  ? "SSH keys aren’t rated. Add a password and we’ll tell you how safe it is."
+                  : "Add a password and we’ll tell you how safe it is."
+                : leaked
+                  ? `Change ${plural(leaked, "entry", "entries")} listed under Leaked password check first. The score doesn’t include leaks.`
                 : !loaded
                   ? "Checking your passwords…"
                   : loaded.affected
@@ -143,7 +182,7 @@ export function Security({
                     : tasks.length
                       ? "Work through the list below, from the top."
                       : "There’s nothing to fix right now."}{" "}
-            Passwords are checked on your device.
+            {leaked ? null : "Passwords are checked on your device."}
           </p>
         </div>
       </section>
@@ -177,12 +216,18 @@ export function Security({
               </ul>
             </section>
           ) : null}
+          {isAdmin ? <ChangeLists /> : null}
+          <LeakCheck
+            {...leaks}
+            skipped={contents.unreadable > 0 || contents.pending.length > 0}
+          />
+          <BackupPanel />
           <div className="order-2 lg:order-none">
             <ActivityLog />
           </div>
         </div>
         <aside className="contents lg:grid lg:grid-cols-1 lg:gap-6">
-          <SafetySettings />
+          <SafetySettings emailOn={emailOn} />
           <ActiveSessions />
           {isAdmin ? (
             <div className="order-3 lg:order-none">
@@ -219,7 +264,7 @@ function Setting({
   );
 }
 
-function SafetySettings() {
+function SafetySettings({ emailOn }: { emailOn: boolean }) {
   const id = useId();
   const { lockMinutes, clearClipboard } = usePreferences();
   const save = (change: Partial<Preferences>) => {
@@ -261,6 +306,19 @@ function SafetySettings() {
         help="2-step sign-in for the whole team"
       >
         <span className="shrink-0 text-sm font-semibold text-green-700">Always on</span>
+      </Setting>
+      <Setting
+        id={`${id}-email`}
+        label="Email me security alerts"
+        help={
+          emailOn
+            ? "About your own account, such as a sign-in from a new browser"
+            : "Whoever runs this server has to set up email first. Until then, look here."
+        }
+      >
+        <span className={cn("shrink-0 text-sm font-semibold", emailOn ? "text-green-700" : "text-amber-800")}>
+          {emailOn ? "Always on" : "Not set up"}
+        </span>
       </Setting>
     </section>
   );

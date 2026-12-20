@@ -3,6 +3,7 @@ import { ForgetOnLeave } from "@/components/forget-on-leave";
 import { Security } from "@/components/vault/security";
 import { requireUser } from "@/lib/auth/session";
 import { countBackupCodes } from "@/lib/auth/two-step";
+import { emailSettings } from "@/lib/email";
 
 export const metadata: Metadata = { title: "Security · Lokso" };
 
@@ -14,7 +15,7 @@ export default async function Page() {
   const backupCodesLeft = await countBackupCodes(user.id);
   return (
     <ForgetOnLeave>
-      <Security isAdmin={user.isAdmin} backupCodesLeft={backupCodesLeft} />
+      <Security isAdmin={user.isAdmin} backupCodesLeft={backupCodesLeft} emailOn={emailSettings() !== null} />
     </ForgetOnLeave>
   );
 }

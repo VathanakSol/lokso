@@ -1,10 +1,11 @@
 "use client";
 
+import { Ellipsis, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
-import { deleteItem } from "@/app/(vault)/actions";
+import { changeTrash } from "@/app/(vault)/actions";
 import {
   addMember,
   changeRole,
@@ -24,14 +25,27 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Select } from "@/components/ui/select";
 import { useOpenVault } from "@/components/vault-provider";
 import { findContact } from "@/lib/crypto/identity";
 import { type Role, sealSpaceKeyFor, sealWithNewKey, type Space } from "@/lib/crypto/vault";
+import { sharingTab } from "@/lib/sharing-tab";
 import { cn } from "@/lib/utils";
 import { COLORS, initials } from "./display";
+import { DeleteSpace } from "./delete-space";
+import type { Incoming } from "@/app/(vault)/shared/collaboration";
+import { RequestAccess, RequestLink, ResolveButton, useInbox } from "./notifications";
 import { PrivateLinks } from "./private-links";
 import { ConfirmPersonDialog, type Teammate } from "./safety-code";
 
@@ -76,8 +90,7 @@ export function SpaceSharing({ id, itemId }: { id: string; itemId: string | null
   if (!space) {
     return (
       <div className="grid justify-items-start gap-4">
-        <h1 className="text-2xl font-extrabold">This space isn’t here</h1>
-        <p className="text-muted-foreground">You may no longer have access to it.</p>
+        <RequestAccess id={id} />
         <Link href="/shared" className={buttonVariants({ variant: "outline" })}>
           Back to Shared
         </Link>
@@ -87,13 +100,73 @@ export function SpaceSharing({ id, itemId }: { id: string; itemId: string | null
   return <OpenSpace space={space} itemId={itemId} />;
 }
 
+function AccessSkeleton({ tab, count }: { tab: ReturnType<typeof sharingTab>; count: number }) {
+  return (
+    <div role="status" className="grid grid-cols-1 gap-5 motion-reduce:**:animate-none">
+      <span className="sr-only">Loading access details…</span>
+      {tab && (
+        <div aria-hidden className="flex h-11 items-center gap-8 border-b px-4">
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="h-4 w-24" />
+        </div>
+      )}
+      <div aria-hidden className="grid grid-cols-1 gap-4 rounded-[20px] border bg-card p-5 sm:p-6.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid min-w-0 flex-[1_1_20rem] gap-2">
+            <Skeleton className="h-5 w-40 max-w-full" />
+            <Skeleton className="h-3.5 w-4/5" />
+          </div>
+          {tab === "people" && <Skeleton className="h-11 w-32 rounded-xl" />}
+        </div>
+        {tab === "links" ? (
+          <>
+            <Skeleton className="mt-4 h-12 rounded-xl" />
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Skeleton className="h-16 rounded-xl" />
+              <Skeleton className="h-16 rounded-xl" />
+            </div>
+            <Skeleton className="h-11 rounded-xl sm:w-44 sm:justify-self-end" />
+          </>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              <Skeleton className="h-8 w-16 rounded-lg" />
+              <Skeleton className="h-8 w-24 rounded-lg" />
+              <Skeleton className="h-8 w-20 rounded-lg" />
+            </div>
+            <div className="divide-y">
+              {Array.from({ length: Math.max(1, Math.min(count, 5)) }, (_, index) => (
+                <div key={index} className="flex items-center gap-3.5 py-3">
+                  <Skeleton className="size-11 shrink-0 rounded-full" />
+                  <div className="grid flex-1 gap-2">
+                    <Skeleton className={index % 2 ? "h-4 w-24" : "h-4 w-32"} />
+                    <Skeleton className="h-3 w-4/5 max-w-48" />
+                  </div>
+                  <Skeleton className="hidden h-10 w-28 rounded-xl sm:block" />
+                </div>
+              ))}
+            </div>
+            <div className="border-t pt-4">
+              <Skeleton className="h-4 w-44 max-w-full" />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function OpenSpace({ space, itemId }: { space: Space; itemId: string | null }) {
   const { contents } = useOpenVault();
   const [sharing, setSharing] = useState<Sharing | "failed" | null>(null);
   const items = contents.items.filter((item) => item.spaceId === space.id);
+  const tab = sharingTab(space.role, items, itemId);
 
   const reload = useCallback(
-    () => loadSharing(space.id).then(setSharing, () => setSharing("failed")),
+    () => loadSharing(space.id).then(
+      result => setSharing(result ?? "failed"),
+      () => setSharing("failed"),
+    ),
     [space.id],
   );
   useEffect(() => {
@@ -101,43 +174,54 @@ function OpenSpace({ space, itemId }: { space: Space; itemId: string | null }) {
   }, [reload, space.keyVersion, space.role, space.memberCount, space.needsNewKey]);
 
   return (
-    <div className="grid gap-5">
+    <div className="mx-auto grid w-full max-w-[880px] grid-cols-1 gap-5">
       <div className="grid justify-items-start gap-2.5">
         <Link href="/shared" className="text-sm font-semibold text-primary hover:underline">
           ← Shared
         </Link>
-        <h1 className="text-3xl font-extrabold tracking-tight break-words">
-          Who can see “{space.name}”?
-        </h1>
-        <p className="text-muted-foreground">
-          People here can use{" "}
-          {items.length === 1 ? "the 1 password" : `all ${items.length} passwords`} in this space.
+        <h1 className="text-3xl font-extrabold tracking-tight">Manage access</h1>
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {space.name} · {items.length} {items.length === 1 ? "password" : "passwords"}
         </p>
       </div>
       {sharing === "failed" ? (
         <div className="grid justify-items-start gap-4">
           <p role="alert">We couldn’t load who can see this. Check your connection.</p>
-          <Button variant="outline" onClick={reload}>
+          <Button variant="outline" onClick={() => { setSharing(null); void reload(); }}>
             Try again
           </Button>
         </div>
       ) : sharing ? (
-        <div className="flex flex-wrap items-start gap-6">
+        tab ? (
+          <>
+            {space.needsNewKey && <NewKeyNotice space={space} members={sharing.members} />}
+            <Tabs defaultValue={tab} className="min-w-0 gap-5">
+              <TabsList variant="line" aria-label="Manage access" className="w-full justify-start border-b group-data-horizontal/tabs:h-11">
+                <TabsTrigger value="people" className="sm:flex-none sm:px-4">
+                  People ({sharing.members.length})
+                </TabsTrigger>
+                <TabsTrigger value="links" className="sm:flex-none sm:px-4">Private links</TabsTrigger>
+              </TabsList>
+              <TabsContent value="people" keepMounted>
+                <Members space={space} sharing={sharing} reload={reload} />
+              </TabsContent>
+              <TabsContent value="links" keepMounted>
+                <PrivateLinks
+                  items={items}
+                  firstItemId={itemId}
+                  links={sharing.links}
+                  reload={reload}
+                />
+              </TabsContent>
+            </Tabs>
+          </>
+        ) : (
           <Members space={space} sharing={sharing} reload={reload} />
-          {space.role === "manage" ? (
-            <PrivateLinks
-              items={items}
-              firstItemId={itemId}
-              links={sharing.links}
-              reload={reload}
-            />
-          ) : null}
-        </div>
+        )
       ) : (
-        <p role="status" className="text-muted-foreground">
-          Loading…
-        </p>
+        <AccessSkeleton tab={tab} count={space.memberCount} />
       )}
+      {sharing && sharing !== "failed" && tab && <DeleteSpace space={space} />}
     </div>
   );
 }
@@ -158,7 +242,7 @@ function useNewKey(space: Space, members: Member[]) {
     if (people.some((each) => !each)) return "Please check everyone’s safety code first.";
     const sealed = await sealWithNewKey(
       space,
-      contents.items.filter((item) => item.spaceId === space.id),
+      [...contents.items, ...contents.trash].filter((item) => item.spaceId === space.id),
       // The keys that were checked, not the ones the server sent just now.
       people.filter((each) => each !== undefined),
       contents.identity,
@@ -185,6 +269,8 @@ function Members({
   const [filter, setFilter] = useState<Role | "expired" | "all">("all");
   const [removing, setRemoving] = useState<Member | null>(null);
   const manages = space.role === "manage";
+  const { inbox } = useInbox();
+  const requests = inbox?.received.filter(row => row.spaceId === space.id) ?? [];
   const groups = [
     ["all", "All"],
     ["manage", "Managers"],
@@ -196,11 +282,34 @@ function Members({
   const selected = sharing.members.some((member) => groupOf(member) === filter) ? filter : "all";
 
   return (
-    <section className="grid min-w-0 flex-[999_1_min(100%,520px)] gap-4 rounded-[20px] border bg-card p-5 sm:p-6.5">
-      {manages && space.needsNewKey ? (
-        <NewKeyNotice space={space} members={sharing.members} />
-      ) : null}
-      {manages ? <AddPerson space={space} sharing={sharing} reload={reload} /> : null}
+    <section className="grid min-w-0 grid-cols-1 gap-4 rounded-[20px] border bg-card p-5 sm:p-6.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">People with access</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Members with active access can use every password in this space.
+          </p>
+        </div>
+        {manages && <div className="flex flex-wrap gap-2">
+          <RequestLink id={space.id} />
+          <AddPerson space={space} sharing={sharing} reload={reload} />
+        </div>}
+      </div>
+      {manages && requests.length > 0 && (
+        <section className="grid gap-3 rounded-xl bg-muted p-4">
+          <h3 className="font-semibold">Access requests ({requests.length})</h3>
+          {requests.map(request => (
+            <div key={request.id} className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-[1_1_14rem] [overflow-wrap:anywhere]">
+                <strong>{request.name}</strong> · Can {request.role}
+                <p className="text-sm text-muted-foreground">{request.email}</p>
+              </div>
+              <AddPerson space={space} sharing={sharing} reload={reload} request={request} />
+              <ResolveButton id={request.id} action="decline" />
+            </div>
+          ))}
+        </section>
+      )}
       <div role="group" aria-label="Filter members by access" className="flex flex-wrap gap-2">
         {groups.map(([key, label]) => {
           const count = sharing.members.filter((member) => key === "all" || groupOf(member) === key).length;
@@ -235,7 +344,7 @@ function Members({
               >
                 {initials(member.name)}
               </span>
-              <div className="min-w-40 flex-1">
+              <div className="min-w-[min(10rem,70%)] flex-1">
                 <p className="text-[15px] font-bold break-words">
                   {member.name}
                   {me ? " (you)" : ""}
@@ -270,29 +379,37 @@ function Members({
                 </span>
               )}
               {(manages || me) && sharing.members.length > 1 ? (
-                <Button
-                  variant="outline"
-                  className="h-10 text-sm"
-                  disabled={pending}
-                  onClick={() => setRemoving(member)}
-                >
-                  {me ? "Leave" : "Remove"}
-                  <span className="sr-only"> {me ? "this space" : member.name}</span>
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    disabled={pending}
+                    aria-label={me ? "Your access options" : `Access options for ${member.name}`}
+                    render={<Button variant="ghost" size="icon" />}
+                  >
+                    <Ellipsis aria-hidden />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto">
+                    <DropdownMenuItem variant="destructive" onClick={() => setRemoving(member)}>
+                      {me ? "Leave space" : "Remove access"}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : null}
             </li>
           );
         })}
       </ul>
       <FormError>{error}</FormError>
-      <dl className="grid gap-2.5 sm:grid-cols-3">
-        {Object.entries(ROLES).map(([role, help]) => (
-          <div key={role} className="rounded-[14px] bg-background p-3.5">
-            <dt className="text-sm font-bold">Can {role}</dt>
-            <dd className="mt-1 text-[13px] leading-snug text-muted-foreground">{help}</dd>
-          </div>
-        ))}
-      </dl>
+      <details className="border-t pt-4">
+        <summary className="cursor-pointer text-sm font-semibold">Understanding permissions</summary>
+        <dl className="mt-3 grid gap-2.5 sm:grid-cols-3">
+          {Object.entries(ROLES).map(([role, help]) => (
+            <div key={role} className="rounded-[14px] bg-background p-3.5">
+              <dt className="text-sm font-bold">Can {role}</dt>
+              <dd className="mt-1 text-[13px] leading-snug text-muted-foreground">{help}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       <RemoveDialog
         space={space}
         members={sharing.members}
@@ -304,19 +421,43 @@ function Members({
   );
 }
 
-function AddPerson({
+function AddPerson(props: { space: Space; sharing: Sharing; reload: () => Promise<void>; request?: Incoming }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button />}>
+        {props.request ? "Review" : <><Plus aria-hidden /> Add people</>}
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{props.request ? "Approve access to" : "Add people to"} {props.space.name}</DialogTitle>
+          <DialogDescription>Share every password in this space, including previous versions, with a teammate.</DialogDescription>
+        </DialogHeader>
+        <AddPersonForm {...props} onAdded={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddPersonForm({
+  onAdded,
+  request,
   space,
   sharing,
   reload,
 }: {
+  onAdded: () => void;
+  request?: Incoming;
   space: Space;
   sharing: Sharing;
   reload: () => Promise<void>;
 }) {
   const { contents, refresh } = useOpenVault();
   const { error, pending, run } = useSubmit();
-  const [who, setWho] = useState("");
-  const [role, setRole] = useState<Role>("view");
+  const { reload: reloadInbox } = useInbox();
+  const [who, setWho] = useState(request?.email ?? "");
+  const [role, setRole] = useState<Role>(request?.role ?? "view");
+  const [expires, setExpires] = useState(false);
   const [until, setUntil] = useState("");
   const [checking, setChecking] = useState<Teammate | null>(null);
   const id = useId();
@@ -325,6 +466,7 @@ function AddPerson({
   async function add(person: Teammate, publicKey: string): Promise<string | void> {
     if (!contents.identity) return "Please reload the page and try again.";
     const result = await addMember({
+      requestId: request?.id,
       spaceId: space.id,
       userId: person.id,
       role,
@@ -337,16 +479,16 @@ function AddPerson({
       void refresh();
       return result.error;
     }
-    setWho("");
-    setUntil("");
-    toast.success("Space shared");
-    await Promise.all([reload(), refresh()]);
+    onAdded();
+    toast.success(request ? "Access approved" : "Space shared");
+    await Promise.all([reload(), refresh(), reloadInbox()]);
   }
 
   async function submit() {
     const text = who.trim().toLowerCase();
     const found = sharing.team.filter(
-      (each) => each.email === text || each.name.toLowerCase() === text,
+      (each) => request ? each.id === request.userId && each.email === request.email :
+        each.email === text || each.name.toLowerCase() === text,
     );
     if (found.length > 1) return "More than one person has that name. Please enter their email.";
     if (!found.length) {
@@ -362,15 +504,15 @@ function AddPerson({
   return (
     <>
       <form
-        className="grid gap-3"
+        className="grid grid-cols-1 gap-5"
         onSubmit={(event) => {
           event.preventDefault();
           void run(submit);
         }}
       >
-        <div className="flex flex-wrap gap-2.5">
-          <label htmlFor={`${id}-who`} className="sr-only">
-            Add people by name or email
+        <div className="grid grid-cols-1 gap-2">
+          <label htmlFor={`${id}-who`} className="font-semibold">
+            Name or email
           </label>
           <Input
             id={`${id}-who`}
@@ -379,9 +521,9 @@ function AddPerson({
             autoComplete="off"
             maxLength={254}
             required
+            readOnly={!!request}
             value={who}
             onChange={(event) => setWho(event.target.value)}
-            className="w-auto flex-[1_1_240px]"
           />
           <datalist id={`${id}-team`}>
             {sharing.team
@@ -392,23 +534,44 @@ function AddPerson({
                 </option>
               ))}
           </datalist>
-          <RoleSelect label="What they can do" value={role} onChange={setRole} className="h-12" />
-          <Button type="submit" size="lg" disabled={pending}>
-            {pending ? "Adding…" : "Add"}
-          </Button>
         </div>
-        {role === "manage" ? null : (
-          <div className="max-w-60">
-            <Field
-              label="Access ends (optional)"
-              type="date"
-              required={false}
-              value={until}
-              onChange={(event) => setUntil(event.target.value)}
-            />
+        <div className="grid gap-2">
+          <span className="font-semibold">Permission</span>
+          <RoleSelect label="Permission" disabled={!!request} value={role} onChange={setRole} className="h-12 w-full" />
+          <p className="text-muted-foreground">{ROLES[role]}</p>
+        </div>
+        {role !== "manage" && (
+          <div className="grid gap-3">
+            <label className="flex items-center gap-2 font-semibold">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={expires}
+                onChange={(event) => {
+                  setExpires(event.target.checked);
+                  setUntil("");
+                }}
+              />
+              Set an expiration date
+            </label>
+            {expires && (
+              <Field
+                label="Access ends"
+                type="date"
+                required
+                value={until}
+                onChange={(event) => setUntil(event.target.value)}
+              />
+            )}
           </div>
         )}
         <FormError>{error}</FormError>
+        <DialogFooter>
+          <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
+          <Button type="submit" disabled={pending}>
+            {pending ? "Adding…" : request ? "Approve request" : "Add people"}
+          </Button>
+        </DialogFooter>
       </form>
       <ConfirmPersonDialog
         person={checking}
@@ -425,6 +588,7 @@ function NewKeyNotice({ space, members }: { space: Space; members: Member[] }) {
   const { staying, unconfirmed, broken, replace } = useNewKey(space, members);
   const [checking, setChecking] = useState<Teammate | null>(null);
   const toCheck = unconfirmed();
+  const activeBroken = broken.filter(item => !item.trashed);
   return (
     <div className="grid justify-items-start gap-3 rounded-[14px] bg-amber-50 p-4 text-sm">
       <p>
@@ -436,7 +600,7 @@ function NewKeyNotice({ space, members }: { space: Space; members: Member[] }) {
         <>
           <p>
             {broken.length === 1 ? "One password" : `${broken.length} passwords`} here couldn’t be
-            opened, so it can’t be moved to the new lock. If reloading doesn’t help, delete it.
+            opened. Try reloading first. Unreadable items must be permanently deleted before changing the lock.
           </p>
           <Button
             variant="destructive"
@@ -444,15 +608,15 @@ function NewKeyNotice({ space, members }: { space: Space; members: Member[] }) {
             disabled={pending}
             onClick={() =>
               run(async () => {
-                for (const item of broken) {
-                  const result = await deleteItem(item.id);
+                for (const item of activeBroken.length ? activeBroken : broken) {
+                  const result = await changeTrash(item.id, item.updatedAt, item.trashed ? "purge" : "trash");
                   if (!result.ok) return result.error;
                 }
                 await refresh();
               })
             }
           >
-            Delete what can’t be opened
+            {activeBroken.length ? "Move unreadable items to Trash" : "Permanently delete unreadable items"}
           </Button>
         </>
       ) : toCheck.length ? (

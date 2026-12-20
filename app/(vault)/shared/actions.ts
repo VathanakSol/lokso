@@ -1,9 +1,10 @@
 "use server";
 
-import { and, desc, eq, gt, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { safely } from "@/db/safely";
 import {
+  accessRequests,
   auditEvents,
   contacts,
   items,
@@ -153,10 +154,12 @@ export const addMember = safely(
     expiresAt: number | null;
     keyVersion: number;
     wrappedKey: string;
+    requestId?: string;
   }): Promise<Result> => {
     if (
       !isId(input?.spaceId) ||
       !isId(input.userId) ||
+      (input.requestId !== undefined && !isId(input.requestId)) ||
       !isRole(input.role) ||
       !(input.expiresAt === null || Number.isSafeInteger(input.expiresAt)) ||
       !Number.isSafeInteger(input.keyVersion) ||
@@ -193,6 +196,15 @@ export const addMember = safely(
         );
       if (already) return fail("That person can already see this space.");
 
+      const request = and(eq(accessRequests.spaceId, spaceId), eq(accessRequests.userId, userId));
+      if (input.requestId) {
+        const [pending] = await tx.select().from(accessRequests).where(request);
+        if (pending?.id !== input.requestId || pending.status !== "pending" || pending.role !== role) {
+          return fail("This request has changed. Refresh before approving.");
+        }
+      }
+      await tx.update(accessRequests).set({ status: "approved" })
+        .where(and(request, eq(accessRequests.status, "pending")));
       const member = {
         role,
         expiresAt: input.expiresAt === null ? null : new Date(input.expiresAt),
@@ -277,6 +289,7 @@ export const removeMember = safely(async (spaceId: string, userId: string): Prom
       .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.userId, userId)))
       .returning({ id: spaceMembers.userId });
     if (!removed.length) return fail(CHANGED);
+    await tx.delete(accessRequests).where(and(eq(accessRequests.spaceId, spaceId), eq(accessRequests.userId, userId)));
     await tx
       .delete(spaceKeys)
       .where(and(eq(spaceKeys.spaceId, spaceId), eq(spaceKeys.userId, userId)));
@@ -289,6 +302,45 @@ export const removeMember = safely(async (spaceId: string, userId: string): Prom
       action: userId === user.id ? "member_left" : "member_removed",
       source: "server",
     });
+    return { ok: true };
+  });
+});
+
+/** Deletes a space and everything in it, for everyone. */
+export const deleteSpace = safely(async (spaceId: string): Promise<Result> => {
+  if (!isId(spaceId)) return fail(INVALID);
+  const user = await getSessionUser("active");
+  if (!user) return fail(SIGNED_OUT);
+  return getDb().transaction(async (tx) => {
+    if (!(await findSpace(tx, spaceId, user.id, ["manage"]))) return fail(NOT_MANAGER);
+    const members = await tx
+      .select({ id: spaceMembers.userId })
+      .from(spaceMembers)
+      .where(and(eq(spaceMembers.spaceId, spaceId), notExpired()));
+    // Spelled out, so nothing is left behind where the database does not enforce foreign keys.
+    await tx
+      .delete(shareLinks)
+      .where(
+        inArray(
+          shareLinks.itemId,
+          tx.select({ id: items.id }).from(items).where(eq(items.spaceId, spaceId)),
+        ),
+      );
+    await tx.delete(accessRequests).where(eq(accessRequests.spaceId, spaceId));
+    await tx.delete(items).where(eq(items.spaceId, spaceId));
+    await tx.delete(spaceKeys).where(eq(spaceKeys.spaceId, spaceId));
+    await tx.delete(spaceMembers).where(eq(spaceMembers.spaceId, spaceId));
+    await tx.delete(spaces).where(eq(spaces.id, spaceId));
+    // One for each person, because nobody is a member any more. `loadActivity` shows them theirs.
+    await tx.insert(auditEvents).values(
+      members.map((member) => ({
+        actorId: user.id,
+        spaceId,
+        subjectId: member.id,
+        action: "space_deleted",
+        source: "server" as const,
+      })),
+    );
     return { ok: true };
   });
 });

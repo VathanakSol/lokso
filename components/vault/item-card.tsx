@@ -1,60 +1,70 @@
 "use client";
 
+import { ItemTypeIcon } from "./item-type-icon";
 import { Copy } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { recordUse } from "@/app/(vault)/actions";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { clearNote, copySecret } from "@/lib/clipboard";
 import type { Item } from "@/lib/crypto/vault";
 import { cn } from "@/lib/utils";
-import { initials } from "./display";
+import { tagsOf } from "@/lib/library";
+import { Favorite, useLibrary } from "./library";
 
+/** `expanded` shows every detail, as on the Passwords page. Otherwise it is one short row. */
 export function ItemCard({
   item,
   space,
   color,
   expanded = false,
+  list = false,
 }: {
   item: Item;
   space: string;
   color: string;
   expanded?: boolean;
+  list?: boolean;
 }) {
+  const { change } = useLibrary();
+  // A server can have only an SSH key.
+  const what = item.secret || !item.details?.sshKey ? "password" : "SSH key";
   async function copy() {
     try {
-      await copySecret(item.secret);
+      await copySecret(item.secret || (item.details?.sshKey ?? ""));
     } catch {
       toast.error("Your browser blocked copying. Please try again.");
       return;
     }
-    toast.success("Password copied", {
+    change({ type: "access", id: item.id });
+    toast.success(what === "password" ? "Password copied" : "SSH key copied", {
       description: clearNote(),
     });
     // Only for the activity log, so a failure should not get in the way.
-    recordUse(item.id, "password_copied").catch(() => {});
+    recordUse(item.id, what === "password" ? "password_copied" : "key_copied").catch(() => {});
   }
 
   return (
-    <li className="grid grid-cols-1 content-between gap-3 rounded-[20px] border bg-card p-4">
-      <div className="flex items-center gap-3">
+    <li className={cn("grid min-w-0 grid-cols-1 content-between gap-3 rounded-[20px] border bg-card p-4", (list || !expanded) && "grid-cols-[minmax(0,1fr)_auto] items-center py-3", !expanded && "gap-1.5 pr-3")}>
+      <div className="flex min-w-0 items-center gap-2">
         <span
-          aria-hidden
           className={cn(
             "flex size-11 shrink-0 items-center justify-center rounded-[14px] font-extrabold",
             color,
           )}
         >
-          {initials(item.name)}
+          <ItemTypeIcon type={item.type} />
         </span>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h3 className="truncate text-[15px] font-bold" title={item.name}>
             <Link href={`/items/${item.id}`} className="hover:text-primary hover:underline">
               {item.name}
             </Link>
           </h3>
+          {item.environment && <Badge variant="secondary">{item.environment}</Badge>}
           <p className="truncate text-[13px] text-muted-foreground">
-            {expanded ? (
+            {expanded && !list ? (
               <>
                 {space && <span className="block truncate">{space}</span>}
                 {item.username && <span className="block truncate">{item.username}</span>}
@@ -63,17 +73,37 @@ export function ItemCard({
               [space, item.username].filter(Boolean).join(" · ")
             )}
           </p>
+          {expanded && item.tags && (
+            <p className="truncate text-xs font-semibold text-primary">{tagsOf(item.tags).join(" · ")}</p>
+          )}
         </div>
+        {expanded && <Favorite item={item} />}
       </div>
-      <Button
-        variant="secondary"
-        size="sm"
-        className={cn("rounded-full", expanded ? "w-full" : "justify-self-start")}
-        onClick={copy}
-      >
-        <Copy aria-hidden /> Copy password
-        <span className="sr-only"> for {item.name}</span>
-      </Button>
+      {expanded ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          className={cn("rounded-full", list ? "justify-self-start" : "w-full")}
+          onClick={copy}
+        >
+          <Copy aria-hidden /> <span className={list ? "max-sm:sr-only" : undefined}>Copy {what}</span>
+          <span className="sr-only"> for {item.name}</span>
+        </Button>
+      ) : (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="rounded-full max-sm:size-10 max-sm:p-0"
+            aria-label={`Copy ${what} for ${item.name}`}
+            title={`Copy ${what}`}
+            onClick={copy}
+          >
+            <Copy aria-hidden /> <span className="max-sm:hidden">Copy</span>
+          </Button>
+          <Favorite item={item} />
+        </div>
+      )}
     </li>
   );
 }

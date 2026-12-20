@@ -64,14 +64,14 @@ test("only one of two changes wins, and none after a removal", async () => {
   assert.equal(await stillConfirmed(db, current), true);
   await db.update(users).set({ removedAt: new Date() }).where(eq(users.id, me.id));
   assert.equal(await stillConfirmed(db, current), false);
-  assert.equal(await replaceCredentials(current, { authHash: "x" }, { action: "x" }), false);
+  assert.equal(await replaceCredentials(current, { authHash: "x" }, { action: "password_changed" }), false);
 });
 
 test("an error part way through changes nothing", async () => {
   const me = await person();
   const before = await me.read();
   const cookie = jar.get("session");
-  const broken = { action: null as unknown as string };
+  const broken = { action: null as never };
   await assert.rejects(replaceCredentials(before, { authHash: "half" }, broken));
   assert.deepEqual(await me.read(), before);
   assert.equal(jar.get("session"), cookie);

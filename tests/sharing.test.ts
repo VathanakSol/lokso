@@ -131,7 +131,7 @@ test("a malformed item is reported, not shown", async () => {
   sealed.items.push(bad);
   const vault = await openVault(sealed, sokha.accountKey);
   assert.equal(vault.items.length, 1);
-  assert.deepEqual(vault.unreadableItems, [{ id: bad.id, spaceId: space.id }]);
+  assert.deepEqual(vault.unreadableItems, [{ id: bad.id, spaceId: space.id, updatedAt: 1, trashed: false }]);
 });
 
 test("a safety code can be typed loosely, but not wrongly", async () => {
@@ -201,12 +201,35 @@ test("an account made before sharing is recognised, so its key pair can be repla
 });
 
 test("a private link opens only with the whole link and leaves out notes", async () => {
-  const { fragment, upload: sent } = await sealPrivateLink(data);
+  const extended = { ...data, versions: [{ secret: data.secret, changedAt: 1 }], customFields: [{ label: "Extra", value: "sample" }] };
+  const { fragment, upload: sent } = await sealPrivateLink(extended);
   const link = readFragment(`#${fragment}`)!;
   const contents = await openPrivateLink(link.id, link.key, sent.ciphertext);
   assert.equal(contents.secret, data.secret);
   assert.ok(!("notes" in contents));
+  assert.ok(!("customFields" in contents));
+  assert.ok(!("versions" in contents));
   assert.ok(!JSON.stringify(sent).includes(link.key));
   await assert.rejects(openPrivateLink(crypto.randomUUID(), link.key, sent.ciphertext));
   assert.equal(readFragment(`#${fragment.slice(0, -1)}`), null);
+});
+
+test("a trashed password survives key rotation without reappearing in active items", async () => {
+  const sealed = await vaultOf(dara, { senderId: null, wrappedKey: upload.wrappedKey }, []);
+  sealed.spaces[0] = { ...listed, role: "manage" };
+  sealed.items[0] = { ...item, trashedAt: 1 };
+  const before = await openVault(sealed, dara.accountKey);
+  assert.equal(before.items.length, 0);
+  assert.equal(before.trash.length, 1);
+  const next = await sealWithNewKey(
+    before.spaces[0], [...before.items, ...before.trash], [], dara.identity, dara.accountKey,
+  );
+  sealed.spaces[0] = { ...sealed.spaces[0], keyVersion: 2, encryptedName: next.encryptedName };
+  sealed.keys[0] = { ...sealed.keys[0], keyVersion: 2, wrappedKey: next.keys[0].wrappedKey };
+  sealed.items[0] = { ...sealed.items[0], keyVersion: 2, encryptedData: next.items[0].encryptedData };
+  const after = await openVault(sealed, dara.accountKey);
+  assert.equal(after.items.length, 0);
+  assert.equal(after.trash[0].id, item.id);
+  sealed.items[0].trashedAt = null;
+  assert.equal((await openVault(sealed, dara.accountKey)).items[0].id, item.id);
 });

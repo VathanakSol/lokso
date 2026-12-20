@@ -12,6 +12,7 @@ import { useOpenVault } from "@/components/vault-provider";
 import type { PendingShare } from "@/lib/crypto/vault";
 import { cn } from "@/lib/utils";
 import { COLORS, initials, peopleIn } from "./display";
+import { MemberAccess } from "./member-access";
 import { NewSpaceDialog } from "./new-space-dialog";
 import { ConfirmPersonDialog, MySafetyCode, type Teammate } from "./safety-code";
 
@@ -84,6 +85,7 @@ export function SharedSpaces() {
               </p>
             )}
           </section>
+          <MemberAccess />
         </div>
         <aside className="flex-[1_1_300px] lg:max-w-100">
           <MySafetyCode />
@@ -92,7 +94,7 @@ export function SharedSpaces() {
       <ConfirmPersonDialog
         person={checking}
         onClose={() => setChecking(null)}
-        onConfirmed={async (person) => {
+        onConfirmed={async () => {
           await refresh();
           toast.success("You can now open the shared passwords");
         }}

@@ -9,7 +9,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 
-type Purpose = "auth-hash" | "unknown-salt" | "rate-limit" | "totp" | "backup-code";
+type Purpose = "auth-hash" | "unknown-salt" | "rate-limit" | "totp" | "backup-code" | "reset-code" | "known-browser";
 
 function serverKey(purpose: Purpose): Buffer {
   const secret = process.env.AUTH_SECRET;
@@ -31,6 +31,16 @@ export const authKeyMatches = (authKey: string, hash: string) =>
 
 export const hashBackupCode = (userId: string, code: string) =>
   hmac("backup-code", `${userId}:${code}`).toString("base64url");
+
+export const hashResetCode = (userId: string, code: string) =>
+  hmac("reset-code", `${userId}:${code}`).toString("base64url");
+
+/**
+ * For a cookie. Only the server can make one, and it does not show whose it is. A new password or
+ * phone makes the old ones useless, so an intruder's browser does not stay known.
+ */
+export const browserMark = (userId: string, credentialVersion: number) =>
+  hmac("known-browser", `${userId}:${credentialVersion}`).toString("base64url");
 
 /** A stable made-up salt, so unknown emails look the same as known ones. */
 export const saltForUnknownEmail = (email: string) =>

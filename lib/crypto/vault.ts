@@ -1,3 +1,5 @@
+import { validVersions } from "../versions.ts";
+import { detailProblem } from "../item-details.ts";
 // Spaces and items. Runs in the browser. Each space has its own key, which encrypts its name and
 // items. The space key is encrypted with the account key, or with the key shared by two people when
 // someone else sent it. Never with a public key alone: the server knows that one, so it could
@@ -31,6 +33,7 @@ export type SealedVault = {
     encryptedData: string;
     updatedAt: number;
     lastUsedAt: number | null;
+    trashedAt?: number | null;
   }[];
 };
 
@@ -56,6 +59,7 @@ export type Item = ItemData & {
 export type VaultContents = {
   spaces: Space[];
   items: Item[];
+  trash: Item[];
   /** Null until an account made before sharing has replaced its key pair. */
   identity: Identity | null;
   /** People whose safety code was checked. */
@@ -64,7 +68,7 @@ export type VaultContents = {
   /** Entries that could not be decrypted, so the user can be told rather than left guessing. */
   unreadable: number;
   /** The items among them, so a manager can delete them. */
-  unreadableItems: { id: string; spaceId: string }[];
+  unreadableItems: { id: string; spaceId: string; updatedAt: number; trashed: boolean }[];
 };
 
 /** The newest key version seen of each space. */
@@ -85,15 +89,19 @@ const opened = <T>(results: PromiseSettledResult<T>[]) =>
   results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 
 /** A teammate can save anything in a shared space, so check it before a screen relies on it. */
-function readItem(text: string): ItemData {
+export function readItem(text: string): ItemData {
   const data = JSON.parse(text) as ItemData;
   const texts = [data.name, data.address, data.username, data.secret, data.notes];
   if (
     !Object.hasOwn(ITEM_TYPES, data.type) ||
+    detailProblem(data) ||
     !texts.every((value) => typeof value === "string") ||
     !data.name.trim() ||
     !["string", "undefined"].includes(typeof data.totpKey) ||
-    !Number.isFinite(data.secretChangedAt)
+    (data.tags !== undefined && (typeof data.tags !== "string" || data.tags.length > 300)) ||
+    !validVersions(data.versions) ||
+    !Number.isFinite(data.secretChangedAt) ||
+    (data.keyChangedAt !== undefined && !Number.isFinite(data.keyChangedAt))
   ) {
     throw new Error("Not an item");
   }
@@ -189,13 +197,15 @@ export async function openVault(
       }),
     ),
   );
+  const trashed = new Set(sealedItems.filter(item => item.trashedAt != null).map(item => item.id));
   const readable = new Set(items.map(({ id }) => id));
   return {
     unreadableItems: sealedItems
       .filter(({ id }) => !readable.has(id))
-      .map(({ id, spaceId }) => ({ id, spaceId })),
+      .map(({ id, spaceId, updatedAt, trashedAt }) => ({ id, spaceId, updatedAt, trashed: trashedAt != null })),
     spaces: spaces.sort((a, b) => a.name.localeCompare(b.name)),
-    items: items.sort((a, b) => b.lastUsedAt - a.lastUsedAt),
+    trash: items.filter(item => trashed.has(item.id)).sort((a, b) => b.updatedAt - a.updatedAt),
+    items: items.filter(item => !trashed.has(item.id)).sort((a, b) => b.lastUsedAt - a.lastUsedAt),
     identity,
     contacts,
     pending,
@@ -245,7 +255,7 @@ export async function sealSpaceKeyFor(
 }
 
 /** Only what was encrypted, including anything a newer version of the app may have added. */
-function dataOf(item: Item): ItemData {
+export function dataOf(item: Item): ItemData {
   const data: ItemData & Partial<Item> = { ...item };
   delete data.id;
   delete data.spaceId;

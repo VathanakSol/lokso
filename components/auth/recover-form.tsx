@@ -13,6 +13,7 @@ import {
   wrapForNewRecoveryKey,
   wrapForPassword,
 } from "@/lib/crypto/keys";
+import { forgetDeviceUnlock } from "@/lib/device-unlock";
 import { CodeForm, Field, FormError, StepHeading, useSubmit } from "./form-parts";
 import { checkNewPassword, NewPasswordFields } from "./new-password-fields";
 import { RecoveryKeyStep } from "./save-step";
@@ -54,9 +55,11 @@ export function RecoverForm() {
                 recoveryWrappedAccountKey,
               });
             } catch {
+              forgetDeviceUnlock(opened.userId);
               return "We couldn’t tell if that worked. Keep both recovery keys, and try signing in with your new password first.";
             }
             if (!result.ok) return result.error;
+            forgetDeviceUnlock(opened.userId);
             unlock({
               userId: opened.userId,
               accountKey: await importAesKey(opened.accountKey),

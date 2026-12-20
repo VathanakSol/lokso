@@ -3,7 +3,7 @@
 import { useSecretVisibility } from "@/components/use-secret-visibility";
 
 import { Eye, EyeOff } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -101,22 +101,40 @@ function FieldFrame({
   );
 }
 
+/**
+ * On a slow connection, people and password managers fill a field in before the page is
+ * interactive. React does not report that text, so the form would be sent as if it were empty.
+ */
+function useEarlyText({ value, onChange }: Pick<FieldProps, "value" | "onChange">) {
+  const input = useRef<HTMLInputElement>(null);
+  const report = useEffectEvent(() => {
+    const target = input.current;
+    if (!target || typeof value !== "string" || target.value === value) return;
+    onChange?.({ target, currentTarget: target } as React.ChangeEvent<HTMLInputElement>);
+  });
+  useEffect(() => report(), []);
+  return input;
+}
+
 export function Field({ label, hint, ...props }: FieldProps) {
   const id = useId();
+  const input = useEarlyText(props);
   return (
     <FieldFrame id={id} label={label} hint={hint}>
-      <Input id={id} aria-describedby={hint ? `${id}-hint` : undefined} required {...props} />
+      <Input ref={input} id={id} aria-describedby={hint ? `${id}-hint` : undefined} required {...props} />
     </FieldFrame>
   );
 }
 
 export function PasswordField({ label, hint, ...props }: FieldProps) {
   const id = useId();
+  const input = useEarlyText(props);
   const [visible, setVisible] = useSecretVisibility();
   return (
     <FieldFrame id={id} label={label} hint={hint}>
       <div className="relative">
         <Input
+          ref={input}
           id={id}
           type={visible ? "text" : "password"}
           aria-describedby={hint ? `${id}-hint` : undefined}
@@ -150,30 +168,103 @@ export function FormError({ children }: { children: string | null }) {
   );
 }
 
+const CODE_LENGTH = 6;
+
+/**
+ * Six squares for a phone code. They are drawn behind one invisible input, so pasting, autofill
+ * and screen readers work as they do for any other field.
+ */
+function CodeSquares({
+  label,
+  value,
+  onChange,
+  ...props
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+} & Pick<React.ComponentProps<"input">, "autoFocus" | "readOnly" | "aria-invalid">) {
+  const id = useId();
+  return (
+    <FieldFrame id={id} label={label}>
+      <div className="group relative w-full max-w-105">
+        <div aria-hidden className="grid grid-cols-6 gap-2 sm:gap-2.5">
+          {Array.from({ length: CODE_LENGTH }, (_, index) => (
+            <span
+              key={index}
+              className={cn(
+                "grid aspect-square place-items-center rounded-lg border-[1.5px] border-input bg-card font-mono text-2xl font-semibold transition-colors",
+                index < value.length && "border-primary",
+                props["aria-invalid"] && "border-destructive",
+                index === Math.min(value.length, CODE_LENGTH - 1) &&
+                  "group-focus-within:border-ring group-focus-within:ring-3 group-focus-within:ring-ring/50",
+              )}
+            >
+              {value[index] ??
+                (index === value.length ? (
+                  <span className="hidden h-6 w-px animate-caret-blink bg-foreground group-focus-within:block motion-reduce:animate-none" />
+                ) : null)}
+            </span>
+          ))}
+        </div>
+        <input
+          id={id}
+          value={value}
+          onChange={(event) =>
+            onChange(event.target.value.replace(/\D/g, "").slice(0, CODE_LENGTH))
+          }
+          // The cursor is drawn after the last digit, so keep the real one there too.
+          onSelect={({ currentTarget: input }) => {
+            const end = input.value.length;
+            if (input.selectionStart === input.selectionEnd && input.selectionEnd !== end) {
+              input.setSelectionRange(end, end);
+            }
+          }}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="\d{6}"
+          title="Enter the 6 digits"
+          required
+          className="absolute inset-0 size-full cursor-text text-base opacity-0"
+          {...props}
+        />
+      </div>
+    </FieldFrame>
+  );
+}
+
+/** Asks for a phone code, and sends it as soon as the last digit is in. */
 export function CodeForm({
   label = "6-digit code",
   submitLabel,
   allowBackupCode = false,
+  ready = true,
   onCode,
 }: {
   label?: string;
   allowBackupCode?: boolean;
   submitLabel: string;
+  /** False while something else has to be filled in first. The code then waits for the button. */
+  ready?: boolean;
   onCode: (code: string) => Promise<string | void>;
 }) {
   const [code, setCode] = useState("");
   const [backup, setBackup] = useState(false);
   const { error, pending, run } = useSubmit();
+
+  const submit = (value: string) =>
+    run(async () => {
+      const message = await onCode(value);
+      if (message) setCode("");
+      return message;
+    });
+
   return (
     <form
       className="grid gap-5"
       onSubmit={(event) => {
         event.preventDefault();
-        void run(async () => {
-          const message = await onCode(code);
-          if (message) setCode("");
-          return message;
-        });
+        void submit(code);
       }}
     >
       {backup ? (
@@ -191,17 +282,17 @@ export function CodeForm({
           autoFocus
         />
       ) : (
-        <Field
+        <CodeSquares
           key="phone"
           label={label}
           value={code}
-          onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="\d{6}"
-          title="Enter the 6 digits"
-          className="font-mono text-2xl tracking-[0.2em] md:text-2xl"
-          autoFocus
+          onChange={(next) => {
+            setCode(next);
+            if (ready && next.length === CODE_LENGTH && next !== code) void submit(next);
+          }}
+          readOnly={pending}
+          aria-invalid={error && !code ? true : undefined}
+          autoFocus={ready}
         />
       )}
       <FormError>{error}</FormError>
@@ -212,6 +303,7 @@ export function CodeForm({
         <Button
           type="button"
           variant="link"
+          className="h-auto min-h-11 whitespace-normal"
           onClick={() => {
             setCode("");
             setBackup(!backup);

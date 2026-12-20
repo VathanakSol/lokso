@@ -9,7 +9,9 @@ import { confirmTotpSetup, getKdf, signIn, startTotpSetup, verifyTotp } from "@/
 import { Button } from "@/components/ui/button";
 import { useVault } from "@/components/vault-provider";
 import { derivePasswordKeys, openAccountKey } from "@/lib/crypto/keys";
+import { forgetOldDeviceUnlock } from "@/lib/device-unlock";
 import { CodeForm, Field, FormError, PasswordField, StepHeading, useSubmit } from "./form-parts";
+import { PhoneReset } from "./phone-reset";
 import { BACKUP_CODES_HELP, BackupCodesStep } from "./save-step";
 import { TotpSetupStep, type TotpSetup } from "./totp-setup-step";
 
@@ -20,17 +22,20 @@ export function SignInForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [wrappingKey, setWrappingKey] = useState<CryptoKey | null>(null);
+  const [salt, setSalt] = useState("");
   const [setup, setSetup] = useState<TotpSetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
+  const [lostAll, setLostAll] = useState(false);
 
   async function submitPassword() {
-    const { salt, params } = await getKdf(email);
-    const keys = await derivePasswordKeys(password, salt, params);
+    const kdf = await getKdf(email);
+    const keys = await derivePasswordKeys(password, kdf.salt, kdf.params);
     const result = await signIn(email, keys.authKey);
     if (!result.ok) return result.error;
 
     setPassword("");
     if (result.next === "totp") {
+      setSalt(kdf.salt);
       setWrappingKey(keys.wrappingKey);
       return;
     }
@@ -71,6 +76,20 @@ export function SignInForm() {
     );
   }
 
+  if (wrappingKey && lostAll) {
+    return (
+      <PhoneReset
+        onBack={() => setLostAll(false)}
+        onDone={async (userId, wrappedAccountKey) => {
+          const accountKey = await openAccountKey(wrappingKey, wrappedAccountKey, userId);
+          forgetOldDeviceUnlock(userId, salt);
+          unlock({ userId, accountKey });
+          router.push("/");
+        }}
+      />
+    );
+  }
+
   if (wrappingKey) {
     return (
       <div className="grid gap-5">
@@ -84,10 +103,9 @@ export function SignInForm() {
             const result = await verifyTotp(code);
             if (!result.ok) return result.error;
             const { userId, wrappedAccountKey, backupCodesLeft } = result;
-            unlock({
-              userId,
-              accountKey: await openAccountKey(wrappingKey, wrappedAccountKey, userId),
-            });
+            const accountKey = await openAccountKey(wrappingKey, wrappedAccountKey, userId);
+            forgetOldDeviceUnlock(userId, salt);
+            unlock({ userId, accountKey });
             if (backupCodesLeft === null) return router.push("/");
             toast.info(`Backup code used. ${backupCodesLeft} left.`, {
               description: "If your phone is gone, connect a new one here.",
@@ -95,9 +113,18 @@ export function SignInForm() {
             router.push("/account");
           }}
         />
-        <Button variant="link" onClick={() => setWrappingKey(null)}>
-          Start again
-        </Button>
+        <div className="grid">
+          <Button
+            variant="link"
+            className="h-auto min-h-11 whitespace-normal"
+            onClick={() => setLostAll(true)}
+          >
+            Lost your phone and your backup codes?
+          </Button>
+          <Button variant="link" onClick={() => setWrappingKey(null)}>
+            Start again
+          </Button>
+        </div>
       </div>
     );
   }

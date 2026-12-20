@@ -50,6 +50,21 @@ test("a saved space and item open again unchanged", async () => {
   assert.equal(vault.unreadable, 0);
 });
 
+test("a saved server opens again with its address and password", async () => {
+  const server = { ...item, type: "server" as const, address: "192.0.2.10", username: "root" };
+  const sealed = await sealItem(server, space);
+  assert.ok(!JSON.stringify(sealed).includes(server.address));
+  const vault = await openVault(
+    { ...full, items: [{ ...sealed, updatedAt: 1, lastUsedAt: null }] },
+    accountKey,
+  );
+  const [saved] = vault.items;
+  assert.deepEqual(
+    [saved.type, saved.address, saved.username, saved.secret],
+    ["server", server.address, server.username, server.secret],
+  );
+});
+
 test("nothing readable is sent to the server", () => {
   const sent = JSON.stringify([spaceUpload, sealedItem]);
   for (const text of ["Production", item.name, item.username, item.address, item.secret]) {
@@ -140,4 +155,32 @@ test("health finds weak, reused and old passwords", async () => {
   const overlap = checkHealth([make("a", "same"), make("b", "same")], () => 0);
   assert.equal(overlap.affected, 2);
   assert.equal(health.score, Math.round((0 + 40 + 40 + 80 + 100) / 5));
+});
+
+test("tags stay in the encrypted item and malformed tags do not reach search", async () => {
+  const tags = "Alpha,Beta";
+  const good = await sealItem({ ...item, tags }, space);
+  const bad = await sealItem({ ...item, tags: [] as unknown as string }, space);
+  assert.ok(!JSON.stringify(good).includes(tags));
+  const items = [good, bad].map(row => ({ ...row, updatedAt: 1, lastUsedAt: null }));
+  const opened = await openVault({ ...full, items }, accountKey);
+  assert.equal(opened.unreadable, 1);
+  assert.equal(opened.items[0].tags, tags);
+});
+
+test("environment and typed fields round trip inside encrypted items only", async () => {
+  const details = { accountId: "sample-account-id", recoveryEmail: "sample@example.test" };
+  const customFields = [{ label: "Ticket number", value: "example-number" }];
+  const good = await sealItem({ ...item, environment: "Staging", details, customFields }, space);
+  const bad = await sealItem({ ...item, details: { port: "0" } }, space);
+  const invalid = await sealItem({ ...item, environment: "invalid" as never }, space);
+  for (const value of ["Staging", ...Object.values(details), customFields[0].label, customFields[0].value]) {
+    assert.ok(!JSON.stringify(good).includes(value));
+  }
+  const items = [good, bad, invalid].map(row => ({ ...row, updatedAt: 1, lastUsedAt: null }));
+  const opened = await openVault({ ...full, items }, accountKey);
+  assert.equal(opened.unreadable, 2);
+  assert.equal(opened.items[0].environment, "Staging");
+  assert.deepEqual(opened.items[0].details, details);
+  assert.deepEqual(opened.items[0].customFields, customFields);
 });

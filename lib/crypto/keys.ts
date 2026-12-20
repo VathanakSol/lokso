@@ -60,7 +60,7 @@ export const importAesKey = (raw: Bytes, extractable = false) =>
 
 // --- Splitting one secret into a sign-in proof and a separate encryption key ---
 
-async function splitSecret(secret: Bytes, kind: "password" | "recovery") {
+async function splitSecret(secret: Bytes, kind: "password" | "recovery" | "device") {
   const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
   const derive = async (use: string) =>
     new Uint8Array(
@@ -195,6 +195,23 @@ export async function rewrapForPassword(
 ) {
   const accountKey = await decrypt(wrappingKey, wrapped, "account-key:password", userId);
   return wrapForPassword(accountKey, newPassword, userId);
+}
+
+/** Another copy of the account key, opened by a secret that this device's passkey gives out. */
+export async function wrapForDevice(
+  wrappingKey: CryptoKey,
+  wrapped: string,
+  userId: string,
+  deviceSecret: Bytes,
+) {
+  const accountKey = await decrypt(wrappingKey, wrapped, "account-key:password", userId);
+  const device = await splitSecret(deviceSecret, "device");
+  return encrypt(device.wrappingKey, accountKey, "account-key:device", userId);
+}
+
+export async function openAccountKeyForDevice(deviceSecret: Bytes, wrapped: string, userId: string) {
+  const { wrappingKey } = await splitSecret(deviceSecret, "device");
+  return importAesKey(await decrypt(wrappingKey, wrapped, "account-key:device", userId));
 }
 
 /** Returns raw bytes, because recovery has to wrap the key again with a new password. */

@@ -31,6 +31,15 @@ export function parseLoginCodeKey(input: string): LoginCode | null {
   };
 }
 
+/** What to tell someone whose setup key cannot be used, or null if it can. */
+export function loginCodeKeyProblem(input: string): string | null {
+  if (parseLoginCodeKey(input)) return null;
+  if (/^\d{6}$/.test(input.replace(/[\s-]/g, ""))) {
+    return "That’s a 6-digit code, which keeps changing. Paste the longer setup key shown next to the QR code, or leave it empty.";
+  }
+  return "That login code setup key doesn’t look right. Check it, or leave it empty.";
+}
+
 export async function loginCode({ secret, digits, period }: LoginCode, now = Date.now()) {
   const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-1" }, false, [
     "sign",

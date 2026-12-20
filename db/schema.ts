@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { uniqueIndex, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // Columns named wrapped*, encrypted* or ciphertext are encrypted in the browser.
 // The server stores them but has no key that opens them.
@@ -81,6 +81,23 @@ export const backupCodes = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.codeHash] })],
 );
 
+/** Someone lost their phone and their backup codes, and asked an admin to let them connect a new phone. */
+export const phoneResets = sqliteTable("phone_resets", {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  // Any change of password or phone makes the request worthless.
+  credentialVersion: integer().notNull(),
+  codeHash: text().notNull(),
+  // What the person reads to the admin. Too short to use in place of the whole code.
+  codeStart: text().notNull(),
+  approvedBy: text(),
+  // When it can be used. Null until an admin approves it.
+  readyAt: timestamp(),
+  expiresAt: timestamp().notNull(),
+  createdAt: createdAt(),
+});
+
 /** People whose safety code this user has checked, so their key can be trusted. */
 export const contacts = sqliteTable(
   "contacts",
@@ -121,6 +138,22 @@ export const spaces = sqliteTable("spaces", {
   createdBy: text().references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
+
+export const accessRequests = sqliteTable(
+  "access_requests",
+  {
+    id: id(),
+    spaceId: text().notNull().references(() => spaces.id, { onDelete: "cascade" }),
+    userId: text().notNull().references(() => users.id, { onDelete: "cascade" }),
+    role: text({ enum: ["view", "edit"] }).notNull(),
+    status: text({ enum: ["pending", "approved", "declined"] }).notNull().default("pending"),
+    createdAt: createdAt(),
+  },
+  t => [
+    uniqueIndex("access_requests_space_user").on(t.spaceId, t.userId),
+    index("access_requests_user").on(t.userId),
+  ],
+);
 
 export const spaceMembers = sqliteTable(
   "space_members",
@@ -173,6 +206,7 @@ export const items = sqliteTable(
     updatedBy: text().references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: createdAt(),
+    trashedAt: timestamp(),
   },
   (t) => [index("items_space_idx").on(t.spaceId)],
 );

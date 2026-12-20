@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { websiteLink } from "../components/vault/display.ts";
-import { loginCode, parseLoginCodeKey } from "../lib/crypto/login-code.ts";
+import { loginCode, loginCodeKeyProblem, parseLoginCodeKey } from "../lib/crypto/login-code.ts";
 
 const KEY = "GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ";
 
@@ -25,6 +25,16 @@ test("unusable setup keys are refused", () => {
     parseLoginCodeKey("otpauth://totp/A?secret=GEZDGNBVGY3TQOJQ&algorithm=SHA256"),
     null,
   );
+});
+
+test("a 6-digit code typed as the setup key gets its own message", () => {
+  assert.equal(loginCodeKeyProblem(KEY), null);
+  for (const code of ["123456", " 123 456 ", "123-456"]) {
+    assert.match(loginCodeKeyProblem(code) ?? "", /6-digit code/);
+  }
+  for (const bad of ["12345", "not a key!"]) {
+    assert.match(loginCodeKeyProblem(bad) ?? "", /doesn’t look right/);
+  }
 });
 
 test("only web links can be opened", () => {

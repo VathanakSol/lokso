@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { items, shareLinks, spaceKeys, spaceMembers, spaces, users } from "@/db/schema";
 import type { Role } from "@/lib/crypto/vault";
@@ -48,8 +48,15 @@ export const stillOnTeam = () => and(eq(users.id, spaceMembers.userId), isNull(u
 
 /** The space, if this user has one of these roles in it. */
 export async function findSpace(db: Reader, spaceId: string, userId: string, roles: Role[]) {
-  const [space] = await db
+  const [space] = await findSpaces(db, [spaceId], userId, roles);
+  return space;
+}
+
+/** Batch equivalent with exactly the same permission and expiry checks. */
+export function findSpaces(db: Reader, spaceIds: string[], userId: string, roles: Role[]) {
+  return db
     .select({
+      id: spaces.id,
       keyVersion: spaces.keyVersion,
       createdBy: spaces.createdBy,
       role: spaceMembers.role,
@@ -59,13 +66,12 @@ export async function findSpace(db: Reader, spaceId: string, userId: string, rol
     .innerJoin(users, stillOnTeam())
     .where(
       and(
-        eq(spaceMembers.spaceId, spaceId),
+        inArray(spaceMembers.spaceId, spaceIds),
         eq(spaceMembers.userId, userId),
         inArray(spaceMembers.role, roles),
         notExpired(),
       ),
     );
-  return space;
 }
 
 /** The item's space, if this user has one of these roles in it. */
@@ -74,9 +80,10 @@ export async function findItem(
   userId: string,
   roles: Role[],
   db: Reader = getDb(),
+  state: "active" | "trash" = "active",
 ) {
   const [item] = await db
-    .select({ spaceId: items.spaceId, keyVersion: spaces.keyVersion })
+    .select({ spaceId: items.spaceId, keyVersion: spaces.keyVersion, updatedAt: items.updatedAt })
     .from(items)
     .innerJoin(spaces, eq(spaces.id, items.spaceId))
     .innerJoin(spaceMembers, eq(spaceMembers.spaceId, items.spaceId))
@@ -84,6 +91,7 @@ export async function findItem(
     .where(
       and(
         eq(items.id, itemId),
+        state === "trash" ? isNotNull(items.trashedAt) : isNull(items.trashedAt),
         eq(spaceMembers.userId, userId),
         inArray(spaceMembers.role, roles),
         notExpired(),

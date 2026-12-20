@@ -80,6 +80,12 @@ function Steps({ onClose }: { onClose: () => void }) {
           </DialogDescription>
         </DialogHeader>
         <UsedPasswords departure={departure} />
+        {departure.used.length ? (
+          <p className="text-sm">
+            We keep this list on the Security screen, under “Change after someone left”, so you can tick
+            each one off.
+          </p>
+        ) : null}
         <p className="text-sm text-muted-foreground">
           Spaces they were in need a new lock. Each space’s manager will see a reminder here.
         </p>
@@ -285,6 +291,14 @@ function UsedPasswords({ departure }: { departure: Departure }) {
         <p className="mt-1.5 text-muted-foreground">
           {elsewhere === 1 ? "One more is" : `${elsewhere} more are`} in spaces you can’t open. Ask
           the people who manage those.
+        </p>
+      ) : null}
+      {departure.usedDeleted ? (
+        <p className="mt-1.5 text-muted-foreground">
+          {departure.usedDeleted === 1
+            ? "One more was deleted from Lokso, so we can’t name it. It"
+            : `${departure.usedDeleted} more were deleted from Lokso, so we can’t name them. They`}{" "}
+          may still work on the site or system itself.
         </p>
       ) : null}
       <p className="mt-1.5 text-muted-foreground">

@@ -1,13 +1,18 @@
 "use client";
 
+import { LayoutGrid, List } from "lucide-react";
+import { tagsOf } from "@/lib/library";
+import { useLibrary } from "./library";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useOpenVault } from "@/components/vault-provider";
+import { environments } from "@/lib/item-details";
 import { ITEM_TYPES, type ItemType } from "@/lib/items";
 import { colorsFor, searchItems } from "./display";
 import { ItemCard } from "./item-card";
+import { Trash } from "./trash";
 import { SearchBox } from "./search-box";
 
 const SORTS = {
@@ -40,25 +45,36 @@ function Choose({
 }
 
 /** Everything the user can open, with search and filters. */
-export function Passwords({ firstSpaceId }: { firstSpaceId: string }) {
+export function Passwords({ firstSpaceId, favoritesOnly }: { firstSpaceId: string; favoritesOnly: boolean }) {
   const { contents } = useOpenVault();
   const { items, spaces } = contents;
   const [query, setQuery] = useState("");
   const [chosenSpace, setSpaceId] = useState(firstSpaceId);
+  const [environment, setEnvironment] = useState("");
   const [type, setType] = useState("");
+  const { state, change } = useLibrary();
+  const [collection, setCollection] = useState(favoritesOnly ? "favorites" : "");
+  const [tag, setTag] = useState("");
+  const tags = tagsOf(items.map(item => item.tags).join(",")).sort((a, b) => a.localeCompare(b));
+  const recent = new Map(state.recent.map((id, i) => [id, i]));
+  const favorites = new Set(state.favorites);
   const [sort, setSort] = useState<Sort>("name");
 
   const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
   // The space may be gone, or the address may be wrong.
   const spaceId = spaceNames.has(chosenSpace) ? chosenSpace : "";
   const colorOf = colorsFor(items);
-  const filtering = Boolean(query.trim() || spaceId || type);
+  const filtering = Boolean(query.trim() || spaceId || type || environment || tag || collection);
 
   const shown = searchItems(items, spaceNames, query)
+    .filter((item) => !environment || item.environment === environment)
     .filter((item) => (!spaceId || item.spaceId === spaceId) && (!type || item.type === type))
+    .filter(item => !tag || tagsOf(item.tags).some(value => value.toLowerCase() === tag))
+    .filter(item => collection === "favorites" ? favorites.has(item.id)
+      : collection === "recent" ? recent.has(item.id) : true)
     .sort((a, b) =>
       sort === "used"
-        ? b.lastUsedAt - a.lastUsedAt
+        ? (recent.get(a.id) ?? Infinity) - (recent.get(b.id) ?? Infinity) || b.lastUsedAt - a.lastUsedAt
         : sort === "oldest"
           ? a.secretChangedAt - b.secretChangedAt
           : a.name.localeCompare(b.name, undefined, { numeric: true }),
@@ -71,7 +87,10 @@ export function Passwords({ firstSpaceId }: { firstSpaceId: string }) {
       onClick={() => {
         setQuery("");
         setSpaceId("");
+        setEnvironment("");
         setType("");
+        setTag("");
+        setCollection("");
       }}
     >
       Show everything
@@ -95,20 +114,17 @@ export function Passwords({ firstSpaceId }: { firstSpaceId: string }) {
             </Link>
           ) : null}
         </p>
-        {items.length > 0 && (
-          <Link
-            href="/import"
-            className={buttonVariants({
-              variant: "outline",
-              className: "mt-2 justify-self-start sm:col-start-2 sm:row-start-1 sm:row-span-2 sm:mt-0",
-            })}
-          >
-            Import from a file
-          </Link>
-        )}
+        <div className="mt-2 flex flex-wrap gap-2 sm:col-start-2 sm:row-start-1 sm:row-span-2 sm:mt-0">
+          <Trash spaceId={spaceId} />
+          {items.length > 0 && (
+            <Link href="/import" className={buttonVariants({ variant: "outline" })}>
+              Import from a file
+            </Link>
+          )}
+        </div>
       </div>
       <SearchBox value={query} onChange={setQuery} />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Choose
           label="Space"
           value={spaceId}
@@ -127,7 +143,19 @@ export function Passwords({ firstSpaceId }: { firstSpaceId: string }) {
             ]),
           ]}
         />
-        <div className="col-span-2 min-w-0 sm:col-span-1">
+        <Choose
+          label="Environment"
+          value={environment}
+          onChange={setEnvironment}
+          options={[["", "All environments"], ...environments.map((name): [string, string] => [name, name])]}
+        />
+        <Choose label="Tag" value={tag} onChange={setTag}
+          options={[["", "All tags"], ...tags.map((value): [string, string] => [value.toLowerCase(), value])]} />
+        <Choose label="Collection" value={collection} onChange={value => {
+          setCollection(value);
+          if (value === "recent") setSort("used");
+        }} options={[["", "All passwords"], ["favorites", "Favorites"], ["recent", "Recently accessed"]]} />
+        <div className="min-w-0">
           <Choose
             label="Order"
             value={sort}
@@ -137,17 +165,28 @@ export function Passwords({ firstSpaceId }: { firstSpaceId: string }) {
         </div>
       </div>
       <section className="grid grid-cols-1 gap-3.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-sm font-semibold text-muted-foreground">
             {shown.length} {shown.length === 1 ? "password" : "passwords"}
           </p>
           {shown.length ? reset : null}
+          <div role="group" aria-label="Password view" className="ml-auto flex gap-1">
+            <Button size="icon-sm" variant={state.list ? "ghost" : "secondary"} aria-label="Grid view"
+              aria-pressed={!state.list} onClick={() => change({ type: "layout", list: false })}>
+              <LayoutGrid aria-hidden />
+            </Button>
+            <Button size="icon-sm" variant={state.list ? "secondary" : "ghost"} aria-label="List view"
+              aria-pressed={state.list} onClick={() => change({ type: "layout", list: true })}>
+              <List aria-hidden />
+            </Button>
+          </div>
         </div>
         {shown.length ? (
-          <ul className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className={state.list ? "grid grid-cols-1 gap-2" : "grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"}>
             {shown.map((item) => (
               <ItemCard
                 key={item.id}
+                list={state.list}
                 expanded
                 item={item}
                 space={spaceNames.get(item.spaceId) ?? ""}

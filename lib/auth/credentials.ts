@@ -1,7 +1,10 @@
 import "server-only";
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditEvents, sessions, users } from "@/db/schema";
+import { auditEvents, phoneResets, sessions, users } from "@/db/schema";
+import type { AlertEmail } from "@/lib/email";
+import { rememberBrowser } from "./known-browser";
+import { emailOwner } from "./notify";
 import { currentTokenHash, prepareSession, UNFINISHED } from "./session";
 import type { User } from "./two-step";
 
@@ -31,8 +34,10 @@ export async function stillConfirmed(tx: Pick<Transaction, "select">, user: Vers
 export async function replaceCredentials(
   user: Version,
   change: Partial<typeof users.$inferInsert>,
-  event: { action: string },
+  event: { action: AlertEmail },
   onlyIf?: SQL,
+  /** More to write in the same transaction. */
+  also?: (tx: Transaction) => Promise<void>,
 ) {
   const version = user.credentialVersion + 1;
   const session = await prepareSession({ id: user.id, credentialVersion: version }, "active");
@@ -61,10 +66,16 @@ export async function replaceCredentials(
         .delete(auditEvents)
         .where(and(eq(auditEvents.id, mine), eq(auditEvents.action, UNFINISHED)));
     }
+    await tx.delete(phoneResets).where(eq(phoneResets.userId, user.id));
+    await also?.(tx);
     await tx.insert(sessions).values(session.row);
     await tx.insert(auditEvents).values({ actorId: user.id, ...event, source: "server" });
     return true;
   });
-  if (done) await session.setCookie();
+  if (done) {
+    await session.setCookie();
+    await rememberBrowser({ id: user.id, credentialVersion: version });
+    emailOwner(user.id, event.action);
+  }
   return done;
 }

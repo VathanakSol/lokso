@@ -1,5 +1,6 @@
 "use client";
 
+import { ItemTypeIcon } from "./item-type-icon";
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -14,11 +15,13 @@ import { sealItem } from "@/lib/crypto/vault";
 import { ITEM_TYPES, type ItemType } from "@/lib/items";
 import { cn } from "@/lib/utils";
 import { checkDraft, cleanDraft, EMPTY_DRAFT, ItemFields } from "./item-fields";
+import { canSignIn } from "@/lib/ssh-key";
 import { SpaceChoice, useSpaceChoice } from "./space-choice";
 
 const STEPS = ["What is it?", "Details", "Who can see it?"];
 const TYPE_COLORS: Record<ItemType, string> = {
   login: "bg-blue-100 text-blue-700",
+  server: "bg-sky-100 text-sky-700",
   database: "bg-violet-100 text-violet-800",
   wifi: "bg-green-100 text-green-700",
   "api-key": "bg-amber-100 text-amber-700",
@@ -35,7 +38,7 @@ function TypeBadge({ type }: { type: ItemType }) {
         TYPE_COLORS[type],
       )}
     >
-      {ITEM_TYPES[type].title[0]}
+      <ItemTypeIcon type={type} />
     </span>
   );
 }
@@ -114,10 +117,11 @@ export function AddPassword() {
               <button
                 type="button"
                 onClick={() => {
-                  if (option !== type || !draft.secret) {
+                  if (option !== type || !canSignIn(draft)) {
                     const makesOwn = ITEM_TYPES[option].secret === "Password";
                     setDraft({
                       ...draft,
+                      details: option === type ? draft.details : {},
                       secret: makesOwn ? generatePassword(DEFAULT_OPTIONS) : "",
                     });
                   }

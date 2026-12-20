@@ -15,6 +15,7 @@ import {
   openTotpSecret,
   sealTotpSecret,
 } from "@/lib/auth/secrets";
+import { emailOwner } from "@/lib/auth/notify";
 import { getSessionUser } from "@/lib/auth/session";
 import { matchTotp, toBase32 } from "@/lib/auth/totp";
 import {
@@ -37,7 +38,7 @@ export const renewBackupCodes = safely(
     const confirmed = await confirmIdentity(authKey, code);
     if (!("user" in confirmed)) return confirmed;
     const { user } = confirmed;
-    return getDb().transaction(async (tx) => {
+    const result = await getDb().transaction(async (tx): Promise<Result<{ codes: string[] }>> => {
       if (!(await stillConfirmed(tx, user))) return fail(SIGNED_OUT);
       const codes = await createBackupCodes(user.id, tx);
       await tx
@@ -45,6 +46,8 @@ export const renewBackupCodes = safely(
         .values({ actorId: user.id, action: "backup_codes_renewed", source: "server" });
       return { ok: true, codes };
     });
+    if (result.ok) emailOwner(user.id, "backup_codes_renewed");
+    return result;
   },
 );
 

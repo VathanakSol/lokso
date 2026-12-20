@@ -5,8 +5,8 @@ import { ACTIVITY_KINDS, describe, toCsv } from "../lib/activity.ts";
 import { getPreferences, setPreferences, setPreferencesOwner } from "../lib/preferences.ts";
 
 test("the Copied filter excludes views and private link opens", () => {
-  assert.deepEqual(ACTIVITY_KINDS.copied, ["password_copied", "code_copied"]);
-  assert.deepEqual(ACTIVITY_KINDS.viewed, ["password_viewed", "link_opened"]);
+  assert.deepEqual(ACTIVITY_KINDS.copied, ["password_copied", "code_copied", "key_copied"]);
+  assert.deepEqual(ACTIVITY_KINDS.viewed, ["password_viewed", "key_viewed", "link_opened"]);
 });
 
 const names = { actor: "Sokha", isMe: false, subject: "Kim", item: "VPN", space: "Office" };
@@ -25,7 +25,9 @@ test("every action the app records has a filter and a sentence", () => {
       ),
     ),
   );
-  const events = [...recorded].filter((each) => !/^(totp|recovery)_(setup|totp|reset)$/.test(each));
+  // Leaves out sign-in stages and the names of emails.
+  const other = /^(?:(?:totp|recovery)_(?:setup|totp|reset)|wrong_(?:codes|passwords))$/;
+  const events = [...recorded].filter((each) => !other.test(each));
   assert.ok(events.length > 15);
   assert.deepEqual(
     events.filter((action) => !known.includes(action)),

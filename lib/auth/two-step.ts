@@ -2,7 +2,9 @@ import "server-only";
 import { randomInt } from "node:crypto";
 import { and, count, eq, lt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditEvents, backupCodes, users } from "@/db/schema";
+import { auditEvents, backupCodes, phoneResets, users } from "@/db/schema";
+import { FAILED_ACTIONS } from "@/lib/activity";
+import { emailAboutFailures, emailOwner } from "./notify";
 import { allowAttempt } from "./rate-limit";
 import { hashBackupCode, openTotpSecret } from "./secrets";
 import { matchTotp } from "./totp";
@@ -17,8 +19,19 @@ export const TOO_MANY = "Too many attempts. Please wait 15 minutes and try again
 export const WRONG_CODE = "That code didn’t work. Wait for a new one and try again.";
 export const ATTEMPTS = { limit: 10, minutes: 15 };
 
-export const record = (actorId: string, action: string) =>
-  getDb().insert(auditEvents).values({ actorId, action, source: "server" });
+export async function record(actorId: string, action: string) {
+  await getDb().insert(auditEvents).values({ actorId, action, source: "server" });
+  if (FAILED_ACTIONS.includes(action)) emailAboutFailures(actorId, action);
+}
+
+/** Whoever has a working code has not lost everything, so a request to replace the phone is off. */
+async function endPhoneReset(userId: string) {
+  const ended = await getDb()
+    .delete(phoneResets)
+    .where(eq(phoneResets.userId, userId))
+    .returning({ userId: phoneResets.userId });
+  if (ended.length) await record(userId, "phone_reset_stopped");
+}
 
 const BACKUP_CODES = 8;
 // No I, L, O or U, so codes survive being written down and read back.
@@ -93,9 +106,14 @@ export async function checkCode(
 ): Promise<Result<{ usedBackupCode: boolean }>> {
   if (!(await allowAttempt(limit, user.id, ATTEMPTS))) return fail(TOO_MANY);
   if (typeof input === "string" && input.length <= 40) {
-    if (await spendTotpCode(user, input)) return { ok: true, usedBackupCode: false };
+    if (await spendTotpCode(user, input)) {
+      await endPhoneReset(user.id);
+      return { ok: true, usedBackupCode: false };
+    }
     if (await spendBackupCode(user, input)) {
+      await endPhoneReset(user.id);
       await record(user.id, "backup_code_used");
+      emailOwner(user.id, "backup_code_used");
       return { ok: true, usedBackupCode: true };
     }
   }

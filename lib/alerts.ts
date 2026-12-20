@@ -7,6 +7,8 @@ export const ALERT_ACTIONS = [
   "phone_changed",
   "backup_code_used",
   "backup_codes_renewed",
+  "phone_reset_asked",
+  "phone_reset_used",
 ];
 export const ALERT_DAYS = 30;
 /** Failed tries are counted up to this many. */
@@ -113,6 +115,9 @@ export function alertText({ action, count }: Alert, item: string) {
     phone_changed: `A new phone was connected to your account${times}`,
     backup_code_used: count === 1 ? "A backup code was used" : `${count} backup codes were used`,
     backup_codes_renewed: `New backup codes were made${times}`,
+    phone_reset_asked: `Someone with your master password asked to replace your phone${times}`,
+    phone_reset_approved: `An admin approved replacing your phone${times}`,
+    phone_reset_used: `Your phone was replaced with a reset code${times}`,
     link_opened: `Your private link to ${item} was opened${times}`,
     failed: `Someone tried and failed to get into your account${times}`,
     guessed: `A wrong master password was entered${times} in a browser signed in to your account`,
@@ -128,9 +133,12 @@ export function alertAdvice(action: string) {
   if (action === "failed") {
     return "They didn’t get in. If your master password is used anywhere else, change it.";
   }
-  if (["account_recovered", "phone_changed", "backup_codes_renewed", "backup_code_used"].includes(action)) {
+  if (action === "phone_reset_asked" || action === "phone_reset_approved") {
+    return "Not you? Change your master password now. That also stops the request. If you can’t, ask your admin to stop it.";
+  }
+  if (["account_recovered", "phone_changed", "phone_reset_used", "backup_codes_renewed", "backup_code_used"].includes(action)) {
     return "Not you? Change your master password, connect your phone again and make new backup codes. Then change the passwords in your vault.";
   }
-  if (action === "sign_in_unfinished") return "Not you? Change your master password now.";
+  if (action === "sign_in_unfinished") return "Not you? Change your master password now. If they may have your recovery key, use Forgot password? instead: that makes a new key too.";
   return "Not you? Change your master password, which signs out every other device. Then change the passwords in your vault.";
 }

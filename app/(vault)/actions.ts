@@ -1,15 +1,15 @@
 "use server";
 
-import { and, count, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { safely } from "@/db/safely";
-import { auditEvents, contacts, items, sessions, spaceKeys, spaceMembers, spaces, users } from "@/db/schema";
+import { auditEvents, contacts, items, sessions, shareLinks, spaceKeys, spaceMembers, spaces, users } from "@/db/schema";
 import { activeSession } from "@/db/session-devices";
 import { currentTokenHash, getSessionUser } from "@/lib/auth/session";
 import { accessWindow, type Access } from "@/lib/vault-access";
 import type { Role, SealedVault } from "@/lib/crypto/vault";
 import { isId, isKey, isSealed } from "@/lib/input";
-import { IMPORT_BATCH } from "@/lib/items";
+import { IMPORT_BATCH, MAX_BACKUP_ITEMS } from "@/lib/items";
 import { findItem, findSpace, hasRoom, needsNewKey, notExpired } from "@/lib/spaces";
 
 // Every export here is a public endpoint: each one checks the session and the role itself.
@@ -106,13 +106,18 @@ export const loadVault = safely(async (): Promise<(SealedVault & { access: Acces
         keyVersion: items.keyVersion,
         encryptedData: items.encryptedData,
         updatedAt: items.updatedAt,
+        trashedAt: items.trashedAt,
       })
       .from(items)
-      .where(inArray(items.spaceId, ids)),
+      .where(and(
+        inArray(items.spaceId, ids),
+        or(isNull(items.trashedAt), inArray(items.spaceId,
+          mySpaces.filter(space => space.role === "manage").map(space => space.id))),
+      )),
     db
       .select({ itemId: auditEvents.itemId, at: max(auditEvents.createdAt) })
       .from(auditEvents)
-      .where(and(eq(auditEvents.actorId, user.id), eq(auditEvents.action, "password_copied")))
+      .where(and(eq(auditEvents.actorId, user.id), inArray(auditEvents.action, ["password_copied", "key_copied"])))
       .groupBy(auditEvents.itemId),
   ]);
 
@@ -127,13 +132,42 @@ export const loadVault = safely(async (): Promise<(SealedVault & { access: Acces
     items: myItems.map((item) => ({
       ...item,
       updatedAt: item.updatedAt.getTime(),
+      trashedAt: item.trashedAt?.getTime() ?? null,
       lastUsedAt: lastUsed.get(item.id) ?? null,
     })),
   };
 });
 
+export const authorizeBackup = safely(async (
+  spaceId: string, keyVersion: number, snapshot: { id: string; updatedAt: number }[],
+): Promise<Result> => {
+  if (!isId(spaceId) || !Number.isSafeInteger(keyVersion) || !Array.isArray(snapshot) ||
+      !snapshot.length || snapshot.length > MAX_BACKUP_ITEMS ||
+      !snapshot.every(row => isId(row?.id) && Number.isSafeInteger(row.updatedAt))) return fail(INVALID);
+  const user = await getSessionUser("active");
+  if (!user) return fail(SIGNED_OUT);
+  return getDb().transaction(async tx => {
+    const space = await findSpace(tx, spaceId, user.id, ["manage"]);
+    if (!space || space.keyVersion !== keyVersion) return fail(SPACE_CHANGED);
+    const current = await tx.select({ id: items.id, updatedAt: items.updatedAt }).from(items)
+      .where(and(eq(items.spaceId, spaceId), isNull(items.trashedAt)));
+    const versions = new Map(snapshot.map(row => [row.id, row.updatedAt]));
+    if (current.length !== snapshot.length ||
+        current.some(row => versions.get(row.id) !== row.updatedAt.getTime())) return fail(SPACE_CHANGED);
+    await tx.insert(auditEvents).values({
+      actorId: user.id, spaceId, action: "backup_authorized", source: "server",
+    });
+    return { ok: true };
+  });
+});
+
 export const createSpace = safely(
-  async (input: { id: string; encryptedName: string; wrappedKey: string }): Promise<Result> => {
+  async (input: {
+    id: string;
+    encryptedName: string;
+    wrappedKey: string;
+    restore?: { userId: string; items: { id: string; encryptedData: string }[] };
+  }): Promise<Result> => {
     if (
       !isId(input?.id) ||
       !isSealed(input.encryptedName, 1000) ||
@@ -144,21 +178,42 @@ export const createSpace = safely(
     const user = await getSessionUser("active");
     if (!user) return fail(SIGNED_OUT);
 
-    const db = getDb();
     const spaceId = input.id;
-    await db.batch([
-      db
+    const restore = input.restore;
+    if (restore !== undefined && (restore?.userId !== user.id || !Array.isArray(restore.items) ||
+        !restore.items.length || restore.items.length > MAX_BACKUP_ITEMS ||
+        !restore.items.every(row => isId(row?.id) && isSealed(row.encryptedData, 100_000)) ||
+        new Set(restore.items.map(row => row.id)).size !== restore.items.length)) return fail(INVALID);
+    return getDb().transaction(async (tx) => {
+      if (restore && !(await hasRoom(tx, spaceId, restore.items.map(row => row.encryptedData.length)))) {
+        return fail(FULL);
+      }
+      // The history of a deleted space stays. Whoever took over its id could read it.
+      const [used] = await tx
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(eq(auditEvents.spaceId, spaceId))
+        .limit(1);
+      if (used) return fail(INVALID);
+      await tx
         .insert(spaces)
-        .values({ id: spaceId, encryptedName: input.encryptedName, createdBy: user.id }),
-      db.insert(spaceMembers).values({ spaceId, userId: user.id, role: "manage" }),
-      db
+        .values({ id: spaceId, encryptedName: input.encryptedName, createdBy: user.id });
+      await tx.insert(spaceMembers).values({ spaceId, userId: user.id, role: "manage" });
+      await tx
         .insert(spaceKeys)
-        .values({ spaceId, userId: user.id, keyVersion: 1, wrappedKey: input.wrappedKey }),
-      db
-        .insert(auditEvents)
-        .values({ actorId: user.id, spaceId, action: "space_created", source: "server" }),
-    ]);
-    return { ok: true };
+        .values({ spaceId, userId: user.id, keyVersion: 1, wrappedKey: input.wrappedKey });
+      if (restore) {
+        for (let start = 0; start < restore.items.length; start += IMPORT_BATCH) {
+          await tx.insert(items).values(restore.items.slice(start, start + IMPORT_BATCH).map(row => ({
+            id: row.id, spaceId, keyVersion: 1, encryptedData: row.encryptedData, createdBy: user.id,
+          })));
+        }
+      }
+      await tx.insert(auditEvents).values({
+        actorId: user.id, spaceId, action: restore ? "backup_restored" : "space_created", source: "server",
+      });
+      return { ok: true };
+    });
   },
 );
 
@@ -304,19 +359,95 @@ export const updateItem = safely(
   },
 );
 
-export const deleteItem = safely(async (itemId: string): Promise<Result> => {
-  if (!isId(itemId)) return fail(INVALID);
+/**
+ * Puts an item in another space, encrypted there by the browser. Taking it out of a space is like
+ * deleting it there, so that needs a manager. The id stays the same, so favorites keep working, but
+ * its activity so far stays with the old space: people in the new one have no business seeing it.
+ */
+export const moveItem = safely(
+  async (input: {
+    id: string;
+    updatedAt: number;
+    spaceId: string;
+    keyVersion: number;
+    encryptedData: string;
+  }): Promise<Result> => {
+    if (
+      !isId(input?.id) ||
+      !isId(input.spaceId) ||
+      !Number.isSafeInteger(input.updatedAt) ||
+      !Number.isSafeInteger(input.keyVersion) ||
+      !isSealed(input.encryptedData, 100_000)
+    ) {
+      return fail(INVALID);
+    }
+    const user = await getSessionUser("active");
+    if (!user) return fail(SIGNED_OUT);
+    const { id, updatedAt, spaceId, keyVersion, encryptedData } = input;
+    return getDb().transaction(async (tx) => {
+      const item = await findItem(id, user.id, ["manage"], tx);
+      if (!item) return fail("Only someone who manages this space can move its passwords.");
+      if (item.spaceId === spaceId) return fail("It’s already in that space.");
+      if (item.updatedAt.getTime() !== updatedAt) {
+        return fail("Someone just changed this password. Please reload and try again.");
+      }
+      const target = await findSpace(tx, spaceId, user.id, ["edit", "manage"]);
+      if (!target) return fail(NOT_ALLOWED);
+      if (target.keyVersion !== keyVersion) return fail(SPACE_CHANGED);
+      if (!(await hasRoom(tx, spaceId, [encryptedData.length]))) return fail(FULL);
+      // Managers of the old space made these.
+      await tx.delete(shareLinks).where(eq(shareLinks.itemId, id));
+      await tx
+        .update(items)
+        .set({
+          spaceId,
+          keyVersion,
+          encryptedData,
+          updatedBy: user.id,
+          updatedAt: new Date(Math.max(Date.now(), updatedAt + 1)),
+        })
+        .where(eq(items.id, id));
+      const event = { actorId: user.id, itemId: id, source: "server" as const };
+      await tx.insert(auditEvents).values([
+        { ...event, spaceId: item.spaceId, action: "item_moved_out" },
+        { ...event, spaceId, action: "item_moved_in" },
+      ]);
+      return { ok: true };
+    });
+  },
+);
+
+export const changeTrash = safely(async (
+  itemId: string,
+  updatedAt: number,
+  operation: "trash" | "restore" | "purge",
+): Promise<Result> => {
+  if (!isId(itemId) || !Number.isSafeInteger(updatedAt) ||
+      !["trash", "restore", "purge"].includes(operation)) return fail(INVALID);
   const user = await getSessionUser("active");
   if (!user) return fail(SIGNED_OUT);
   return getDb().transaction(async (tx) => {
-    const item = await findItem(itemId, user.id, ["manage"], tx);
-    if (!item) return fail("You can’t delete this password.");
-    await tx.delete(items).where(eq(items.id, itemId));
+    const state = operation === "trash" ? "active" : "trash";
+    const item = await findItem(itemId, user.id, ["manage"], tx, state);
+    if (!item || item.updatedAt.getTime() !== updatedAt) return fail(SPACE_CHANGED);
+    if (operation === "purge") {
+      await tx.delete(items).where(eq(items.id, itemId));
+    } else {
+      const now = new Date(Math.max(Date.now(), updatedAt + 1));
+      if (operation === "trash") {
+        await tx.delete(shareLinks).where(eq(shareLinks.itemId, itemId));
+      }
+      await tx.update(items).set({
+        trashedAt: operation === "trash" ? now : null,
+        updatedAt: now,
+        updatedBy: user.id,
+      }).where(eq(items.id, itemId));
+    }
     await tx.insert(auditEvents).values({
       actorId: user.id,
       spaceId: item.spaceId,
       itemId,
-      action: "item_deleted",
+      action: operation === "trash" ? "item_trashed" : operation === "restore" ? "item_restored" : "item_deleted",
       source: "server",
     });
     return { ok: true };
@@ -394,7 +525,7 @@ export const loadItemInfo = safely(async (itemId: string, full = false): Promise
   };
 });
 
-const USES = ["password_copied", "password_viewed", "code_copied"] as const;
+const USES = ["password_copied", "password_viewed", "code_copied", "key_copied", "key_viewed"] as const;
 
 /** Reported by the browser, for the activity log and "Recently used". */
 export const recordUse = safely(

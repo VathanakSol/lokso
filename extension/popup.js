@@ -1,13 +1,16 @@
 import vault from "./config.js";
-import { fillLogin } from "./fill.mjs";
+import { fillLogin, readLogin } from "./fill.mjs";
 
 const status = document.querySelector("p");
 const list = document.querySelector("section");
 document.querySelector("a").href = vault;
 const unlock = "Open and unlock Lokso in this window, then reopen the extension.";
 const retry = "The page or vault changed. Reopen the extension to try again.";
+const unsure = "We couldn’t confirm this was saved. Check in Lokso before you try again.";
 let finished = false;
 let connection;
+// What to say if the vault goes quiet, which depends on what was asked.
+let lost = retry;
 const timeout = setTimeout(() => end(unlock), 12000);
 
 function end(message) {
@@ -19,16 +22,54 @@ function end(message) {
   connection?.disconnect();
 }
 
+function add(parent, tag, text, props = {}) {
+  const element = Object.assign(document.createElement(tag), props);
+  if (text) element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function choice(text, detail, onclick) {
+  const button = add(list, "button", text, { type: "button", onclick });
+  if (detail) add(button, "small", detail);
+}
+
+function saveForm({ spaces, host, username, send }) {
+  if (!spaces.length) {
+    add(list, "p", "To save this login, first make a space in Lokso that you can add to.");
+    return;
+  }
+  const form = add(list, "form", "", { autocomplete: "off" });
+  add(form, "h2", "Save as a new login");
+  add(form, "small", username ? `${username}, with the password typed here` : "The password typed here, without a username");
+  const name = add(add(form, "label", "Name"), "input", "", { value: host.slice(0, 100), maxLength: 100, required: true });
+  const space = add(add(form, "label", "Space"), "select");
+  for (const { id, name } of spaces) add(space, "option", name, { value: id });
+  add(form, "small", "Everyone in the space can see it.");
+  add(form, "button", "Save to Lokso", { type: "submit", className: "main" });
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (name.value.trim()) send({ name: name.value.trim(), spaceId: space.value });
+  };
+}
+
 async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab.url?.startsWith("https://")) return end("Open an HTTPS sign-in page to fill a login.");
-  const { origin } = new URL(tab.url);
+  if (!tab.url?.startsWith("https://")) return end("Open an HTTPS sign-in page to fill or save a login.");
+  const { origin, host } = new URL(tab.url);
   if (origin === vault) return end("Open the website you want to sign in to.");
-  document.querySelector("h1").textContent = new URL(origin).host;
+  document.querySelector("h1").textContent = host;
   const [page] = await chrome.scripting.executeScript({
     target: { tabId: tab.id }, func: fillLogin, args: [origin, null],
   });
-  if (!page?.result) return end("No supported login form here. Look for a single password field in a same-site POST form.");
+  // Stays in this popup until the person chooses to save it.
+  const [read] = !page ? [] : await chrome.scripting.executeScript({
+    target: { tabId: tab.id, documentIds: [page.documentId] }, func: readLogin, args: [origin],
+  });
+  const typed = read?.result;
+  if (!page?.result && !typed) {
+    return end("No login form we can fill here. To save a login, type it on the page first, then reopen the extension.");
+  }
   const tabs = await chrome.tabs.query({ currentWindow: true });
   const sources = tabs.filter(t => t.url?.startsWith(vault + "/"));
   if (!sources.length) return end(unlock);
@@ -41,12 +82,27 @@ async function start() {
       return;
     }
     connection = port;
-    port.onDisconnect.addListener(() => end(retry));
-    let requested = false;
+    port.onDisconnect.addListener(() => end(lost));
+    let requested = null;
+    function request(kind, message, text) {
+      if (requested) return;
+      requested = kind;
+      lost = kind === "save" ? unsure : retry;
+      list.replaceChildren();
+      status.textContent = text;
+      setTimeout(() => end(lost), 12000);
+      port.postMessage({ origin, ...message });
+    }
     port.onMessage.addListener(message => {
       if (finished) return;
       clearTimeout(timeout);
-      if (requested && typeof message.password === "string") {
+      if (requested === "save") {
+        return end(message.saved === "same" ? "This login is already saved."
+          : message.saved ? "Saved to Lokso."
+          : typeof message.error === "string" ? message.error : unsure);
+      }
+      if (requested === "fill") {
+        if (typeof message.password !== "string") return end(retry);
         chrome.scripting.executeScript({
           target: { tabId: tab.id, documentIds: [page.documentId] },
           func: fillLogin, args: [origin, message],
@@ -54,23 +110,24 @@ async function start() {
           () => end(retry));
         return;
       }
-      if (!message.choices?.length) return end("No saved logins match this exact site.");
-      status.textContent = "Choose a login to fill";
-      for (const item of message.choices) {
-        const button = document.createElement("button");
-        button.textContent = item.name;
-        const detail = document.createElement("small");
-        detail.textContent = item.username;
-        button.append(detail);
-        button.onclick = () => {
-          requested = true;
-          list.replaceChildren();
-          status.textContent = "Checking access…";
-          setTimeout(() => end(retry), 12000);
-          port.postMessage({ origin, id: item.id });
-        };
-        list.append(button);
+      const choices = message.choices ?? [];
+      const fillable = page.result ? choices : [];
+      if (!fillable.length && !typed) {
+        return end("No saved logins match this exact site. To save one, type it on the page first, then reopen the extension.");
       }
+      status.textContent = fillable.length ? "Choose a login to fill" : "Save the login typed on this page";
+      for (const item of fillable) {
+        choice(item.name, item.username, () => request("fill", { id: item.id }, "Checking access…"));
+      }
+      if (!typed) return;
+      const send = more => request("save", { save: { ...typed, ...more } }, "Saving…");
+      const known = choices.filter(item => item.canEdit && (!typed.username || item.username === typed.username));
+      if (known.length) add(list, "h2", "Already in Lokso?");
+      for (const item of known) {
+        choice(`Update ${item.name}`, `Replace its password with the one typed here${item.username ? ` (${item.username})` : ""}`,
+          () => send({ id: item.id }));
+      }
+      saveForm({ spaces: message.spaces ?? [], host, username: typed.username, send });
     });
     port.postMessage({ origin });
   });

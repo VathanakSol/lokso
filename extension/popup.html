@@ -8,6 +8,12 @@ main{padding:20px}
 header{display:flex;align-items:center;justify-content:space-between}
 strong{font-size:21px;letter-spacing:-.7px}
 a{color:#116456;font-weight:600}
+h2{font-size:14px;margin:18px 0 0}
+label{display:block;margin-top:10px;font-weight:600}
+input,select{box-sizing:border-box;width:100%;margin-top:4px;padding:10px;border:1px solid #ccd9d6;border-radius:10px;background:white;color:inherit;font:inherit}
+form small{margin-top:4px;overflow-wrap:anywhere}
+button.main{background:#116456;border-color:#116456;color:white;text-align:center;font-weight:600}
+button.main:hover,button.main:focus-visible{background:#0c4b40}
 h1{font-size:16px;margin:22px 0 4px;overflow-wrap:anywhere}
 p{margin:0;color:#52625e}
 button{background:white;color:inherit;border:1px solid #ccd9d6;border-radius:12px;padding:12px;width:100%;text-align:left;cursor:pointer;margin-top:10px;font:inherit;overflow-wrap:anywhere}
@@ -16,8 +22,8 @@ small{display:block;color:#52625e;font-size:13px}
 </style>
 <main>
 <header><strong>Lokso</strong><a target="_blank" rel="noopener">Open vault ↗</a></header>
-<h1>Fill login</h1>
+<h1>Fill or save a login</h1>
 <p role="status">Looking for your unlocked vault…</p>
-<section aria-label="Matching logins"></section>
+<section aria-label="Logins for this site"></section>
 </main><script type="module" src="popup.js"></script>
 </html>

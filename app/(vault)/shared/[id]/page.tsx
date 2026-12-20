@@ -3,7 +3,7 @@ import { ForgetOnLeave } from "@/components/forget-on-leave";
 import { SpaceSharing } from "@/components/vault/space-sharing";
 
 // The name is encrypted, so it cannot go in the title.
-export const metadata: Metadata = { title: "Who can see this space · Lokso" };
+export const metadata: Metadata = { title: "Manage access · Lokso" };
 
 // VaultShell leaves this page out while the vault is locked, so Next.js cannot validate it.
 export const instant = false;

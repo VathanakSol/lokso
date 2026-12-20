@@ -14,6 +14,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useVault } from "@/components/vault-provider";
 import { AlertsProvider, useAlerts } from "./security-alerts";
+import { LibraryProvider } from "./library";
+import { InboxProvider, Notifications } from "./notifications";
+import { QuickSearch } from "./quick-search";
 import { UnlockForm } from "./unlock-form";
 import { VaultSplash } from "./vault-splash";
 
@@ -56,6 +59,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
 
   return (
     <AlertsProvider key={user.id} userId={user.id} open={unlocked && contents !== null}>
+      <InboxProvider key={String(unlocked && !!contents)} active={unlocked && !!contents}>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 sm:px-8">
         <Link href="/" aria-label="Lokso home">
           <Logo />
@@ -91,6 +95,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
         <div className="flex items-center gap-2 sm:gap-3">
           {unlocked ? (
             <>
+              {contents && <><QuickSearch /><Notifications /></>}
               {pathname === "/add" ? null : (
                 <Link href="/add" className={buttonVariants({ className: "h-10 max-sm:px-3" })}>
                   <Plus aria-hidden />
@@ -137,9 +142,9 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
       </header>
       <main className="mx-auto w-full max-w-[1200px] px-4 py-9 sm:px-8">
         {!unlocked ? (
-          <UnlockForm name={user.name} />
+          <UnlockForm name={user.name} userId={user.id} />
         ) : contents ? (
-          children
+          <LibraryProvider>{children}</LibraryProvider>
         ) : (
           <div className="grid justify-items-start gap-4">
             <p role="alert">We couldn’t load your passwords. Check your connection.</p>
@@ -149,6 +154,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
           </div>
         )}
       </main>
+      </InboxProvider>
     </AlertsProvider>
   );
 }

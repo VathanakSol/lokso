@@ -1,5 +1,8 @@
 "use client";
 
+import { ItemTypeIcon } from "./item-type-icon";
+import { Favorite, useLibrary } from "./library";
+import { tagsOf } from "@/lib/library";
 import { useSecretVisibility } from "@/components/use-secret-visibility";
 
 import { Copy, ExternalLink, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
@@ -8,7 +11,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
-  deleteItem,
+  changeTrash,
   type ItemInfo,
   loadItemInfo,
   recordUse,
@@ -31,8 +34,13 @@ import { useOpenVault } from "@/components/vault-provider";
 import { clearNote, copySecret } from "@/lib/clipboard";
 import { type LoginCode, loginCode, parseLoginCodeKey } from "@/lib/crypto/login-code";
 import { type Item, sealItem, type Space } from "@/lib/crypto/vault";
+import { connectionUri, fields, sshCommand, wifiPayload } from "@/lib/item-details";
+import { MoveItem } from "./move-item";
+import { WifiCode } from "./wifi-code";
+import { versionUpdate } from "@/lib/versions";
 import { ITEM_TYPES } from "@/lib/items";
 import { loadRater, STRONG_ENOUGH } from "@/lib/password-health";
+import { cleanSshKey } from "@/lib/ssh-key";
 import { cn } from "@/lib/utils";
 import { COLORS, colorsFor, initials, websiteLink } from "./display";
 import { checkDraft, cleanDraft, type Draft, ItemFields } from "./item-fields";
@@ -42,9 +50,15 @@ const timestamp = () => Date.now();
 const ACTIVITY: Record<string, string> = {
   item_created: "added this",
   item_updated: "changed this",
+  item_moved_out: "moved this to another space",
+  item_moved_in: "moved this here from another space",
+  change_checked: "marked this as changed after someone left",
+  change_unchecked: "put this back on the list to change",
   password_copied: "copied the password",
   password_viewed: "looked at the password",
   code_copied: "copied the login code",
+  key_copied: "copied the SSH key or its passphrase",
+  key_viewed: "looked at the SSH key or its passphrase",
   link_created: "made a private link to this",
   link_cancelled: "cancelled a private link",
   link_opened: "opened this with a private link",
@@ -52,7 +66,7 @@ const ACTIVITY: Record<string, string> = {
 
 export function ItemDetails({ id }: { id: string }) {
   const { contents } = useOpenVault();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<{ secret?: string } | null>(null);
   const item = contents.items.find((each) => each.id === id);
   const space = item && contents.spaces.find((each) => each.id === item.spaceId);
 
@@ -70,13 +84,13 @@ export function ItemDetails({ id }: { id: string }) {
     );
   }
   return editing ? (
-    <EditItem item={item} space={space} onClose={() => setEditing(false)} />
+    <EditItem item={item} space={space} previous={editing.secret} onClose={() => setEditing(null)} />
   ) : (
     <ViewItem
       item={item}
       space={space}
       color={colorsFor(contents.items).get(id)!}
-      onEdit={() => setEditing(true)}
+      onEdit={secret => setEditing({ secret })}
     />
   );
 }
@@ -94,12 +108,12 @@ function Row({
     <div className="flex flex-wrap items-center gap-3 border-b py-4 last:border-b-0">
       <dt className="sr-only">{label}</dt>
       <dd className="min-w-50 flex-1">
-        <span aria-hidden className="block text-[13px] font-semibold text-muted-foreground">
+        <span aria-hidden className="block text-[13px] font-semibold text-muted-foreground [overflow-wrap:anywhere]">
           {label}
         </span>
         {children}
       </dd>
-      <dd className="flex items-center gap-2">{actions}</dd>
+      <dd className="flex flex-wrap items-center gap-2">{actions}</dd>
     </div>
   );
 }
@@ -121,14 +135,22 @@ function ViewItem({
   item: Item;
   space: Space;
   color: string;
-  onEdit: () => void;
+  onEdit: (secret?: string) => void;
 }) {
+  const { change } = useLibrary();
+  useEffect(() => {
+    change({ type: "access", id: item.id });
+  }, [change, item.id]);
+  const [showWifi, setShowWifi] = useSecretVisibility();
+  const wifi = wifiPayload(item);
+  const uri = connectionUri(item);
+  const ssh = sshCommand(item);
   const [shown, setShown] = useSecretVisibility();
   const [strong, setStrong] = useState<boolean | null>(null);
   const [info, setInfo] = useState<ItemInfo | "failed" | null>(null);
   const kind = ITEM_TYPES[item.type];
   const website =
-    item.type === "wifi" || item.type === "database" ? null : websiteLink(item.address);
+    item.type === "login" || item.type === "api-key" ? websiteLink(item.address) : null;
   const codeKey = item.totpKey ? parseLoginCodeKey(item.totpKey) : null;
 
   const loadInfo = useCallback(
@@ -142,7 +164,7 @@ function ViewItem({
   useEffect(() => {
     let current = true;
     loadRater().then(
-      (rate) => current && setStrong(rate(item.secret) >= STRONG_ENOUGH),
+      (rate) => current && setStrong(item.secret ? rate(item.secret) >= STRONG_ENOUGH : null),
       () => {},
     );
     return () => {
@@ -178,13 +200,12 @@ function ViewItem({
         <section className="min-w-0 flex-[999_1_min(100%,520px)] rounded-[20px] border bg-card p-5 sm:p-7">
           <div className="flex flex-wrap items-center gap-4 pb-2">
             <span
-              aria-hidden
               className={cn(
                 "flex size-15 shrink-0 items-center justify-center rounded-[18px] text-[22px] font-extrabold",
                 color,
               )}
             >
-              {initials(item.name)}
+              <ItemTypeIcon type={item.type} size={28} />
             </span>
             <div className="min-w-50 flex-1">
               <h1 className="text-[26px] leading-tight font-extrabold break-words">{item.name}</h1>
@@ -192,6 +213,12 @@ function ViewItem({
                 <Badge variant="outline" className="max-w-full bg-muted">
                   <span className="truncate">{space.name}</span>
                 </Badge>
+                {item.environment && <Badge variant="secondary">{item.environment}</Badge>}
+                {tagsOf(item.tags).map(tag => (
+                  <Badge key={tag} variant="secondary" className="max-w-full">
+                    <span className="truncate">{tag}</span>
+                  </Badge>
+                ))}
                 {strong === null ? null : (
                   <Badge
                     className={strong ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}
@@ -202,6 +229,7 @@ function ViewItem({
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Favorite item={item} />
               {website ? (
                 <a
                   href={website}
@@ -214,11 +242,16 @@ function ViewItem({
                 </a>
               ) : null}
               {space.role === "view" ? null : (
-                <Button variant="outline" className="h-10" onClick={onEdit}>
+                <Button variant="outline" className="h-10" onClick={() => onEdit()}>
                   <Pencil aria-hidden /> Edit
                 </Button>
               )}
-              {space.role === "manage" ? <DeleteItem item={item} /> : null}
+              {space.role === "manage" ? (
+                <>
+                  <MoveItem item={item} space={space} />
+                  <DeleteItem item={item} />
+                </>
+              ) : null}
             </div>
           </div>
 
@@ -236,6 +269,17 @@ function ViewItem({
                 <span className="text-[17px] break-all">{item.address}</span>
               </Row>
             ) : null}
+            {fields[item.type].map(({ key, label, input }) => {
+              const value = item.details?.[key];
+              if (!value || input === "private") return null;
+              return (
+                <Row key={key} label={label} actions={
+                  <CopyButton label={label} onCopy={() => copy(label, value)} />
+                }>
+                  <span className="text-[17px] break-all">{value}</span>
+                </Row>
+              );
+            })}
             {item.username ? (
               <Row
                 label={kind.username ?? "Username"}
@@ -246,39 +290,63 @@ function ViewItem({
                 <span className="text-[17px] break-all">{item.username}</span>
               </Row>
             ) : null}
-            <Row
-              label={kind.secret}
-              actions={
-                <>
-                  <Button
-                    variant="outline"
-                    className="h-10"
-                    onClick={() => {
-                      if (!shown) void report("password_viewed");
-                      setShown(!shown);
-                    }}
-                  >
-                    {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-                    {shown ? "Hide" : "Show"}
-                  </Button>
-                  <CopyButton
-                    label={kind.secret.toLowerCase()}
-                    onCopy={() => copy(kind.secret, item.secret, "password_copied")}
-                  />
-                </>
-              }
-            >
-              {shown ? (
-                <span className="font-mono text-[17px] break-all whitespace-pre-wrap">
-                  {item.secret}
-                </span>
-              ) : (
-                <span className="font-mono text-[17px]">
-                  <span aria-hidden>••••••••••••••••</span>
-                  <span className="sr-only">Hidden</span>
-                </span>
-              )}
-            </Row>
+            {ssh ? (
+              <Row
+                label="SSH command"
+                actions={<CopyButton label="SSH command" onCopy={() => copy("SSH command", ssh)} />}
+              >
+                <span className="font-mono text-[15px] break-all">{ssh}</span>
+              </Row>
+            ) : null}
+            {item.secret ? (
+              <Row
+                label={kind.secret}
+                actions={
+                  <>
+                    <Button
+                      variant="outline"
+                      className="h-10"
+                      onClick={() => {
+                        if (!shown) void report("password_viewed");
+                        setShown(!shown);
+                      }}
+                    >
+                      {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                      {shown ? "Hide" : "Show"}
+                    </Button>
+                    <CopyButton
+                      label={kind.secret.toLowerCase()}
+                      onCopy={() => copy(kind.secret, item.secret, "password_copied")}
+                    />
+                  </>
+                }
+              >
+                {shown ? (
+                  <span className="font-mono text-[17px] break-all whitespace-pre-wrap">
+                    {item.secret}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[17px]">
+                    <span aria-hidden>••••••••••••••••</span>
+                    <span className="sr-only">Hidden</span>
+                  </span>
+                )}
+              </Row>
+            ) : null}
+            {fields[item.type].map(({ key, label, input }) => {
+              const value = item.details?.[key];
+              if (!value || input !== "private") return null;
+              return (
+                <CustomRow key={key} label={label} value={value}
+                  onShow={() => void report("key_viewed")}
+                  onCopy={() => copy(label, value, "key_copied")} />
+              );
+            })}
+            {item.customFields?.map(({ label, value }) => (
+              <CustomRow key={label} label={label} value={value}
+                onShow={() => void report("password_viewed")}
+                onCopy={() => copy("Field value", value, "password_copied")} />
+            ))}
             {codeKey ? (
               <LoginCodeRow
                 key={item.totpKey}
@@ -287,6 +355,47 @@ function ViewItem({
               />
             ) : null}
           </dl>
+          {item.versions?.length ? (
+            <details className="border-t py-4">
+              <summary className="cursor-pointer font-semibold">
+                Previous {item.type === "api-key" ? "keys" : "passwords"} ({item.versions.length})
+              </summary>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Anyone with access to this space can see these versions.
+              </p>
+              <dl>
+                {item.versions.map(({ secret, changedAt }, index) => (
+                  <CustomRow
+                    key={item.updatedAt + "-" + index}
+                    label={`Saved ${new Date(changedAt).toLocaleString()}`}
+                    value={secret}
+                    onShow={() => void report("password_viewed")}
+                    onCopy={() => copy("Previous version", secret, "password_copied")}
+                    onRestore={space.role === "view" ? undefined : () => onEdit(secret)}
+                  />
+                ))}
+              </dl>
+            </details>
+          ) : null}
+          {uri && (
+            <div className="grid justify-items-start gap-2 border-t py-4">
+              <Button variant="outline" onClick={() => copy("Connection string", uri, "password_copied")}>
+                <Copy aria-hidden /> Copy connection string
+              </Button>
+              <p className="text-sm text-muted-foreground">Includes the database password.</p>
+            </div>
+          )}
+          {wifi && (
+            <div className="grid justify-items-start gap-3 border-t py-4">
+              <Button variant="outline" aria-expanded={showWifi} onClick={() => {
+                if (!showWifi) void report("password_viewed");
+                setShowWifi(!showWifi);
+              }}>
+                {showWifi ? "Hide Wi-Fi QR code" : "Show Wi-Fi QR code"}
+              </Button>
+              {showWifi && <WifiCode value={wifi} />}
+            </div>
+          )}
           {item.notes ? (
             <div className="border-t pt-4">
               <h2 className="text-[13px] font-semibold text-muted-foreground">Notes</h2>
@@ -299,6 +408,29 @@ function ViewItem({
         <ItemAside info={info} item={item} space={space} />
       </div>
     </div>
+  );
+}
+
+function CustomRow({ label, value, onShow, onCopy, onRestore }: {
+  onRestore?: () => void;
+  label: string; value: string; onShow: () => void; onCopy: () => void;
+}) {
+  const [shown, setShown] = useSecretVisibility();
+  return (
+    <Row label={label} actions={
+      <>
+        <Button variant="outline" className="h-10" onClick={() => {
+          if (!shown) onShow();
+          setShown(!shown);
+        }}>
+          {shown ? "Hide" : "Show"}<span className="sr-only"> {label}</span>
+        </Button>
+        <CopyButton label={label} onCopy={onCopy} />
+        {onRestore && <Button variant="outline" className="h-10" onClick={onRestore}>Restore</Button>}
+      </>
+    }>
+      <span className="font-mono break-all whitespace-pre-wrap">{shown ? value : "••••••••••••"}</span>
+    </Row>
   );
 }
 
@@ -501,13 +633,13 @@ function DeleteItem({ item }: { item: Item }) {
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="destructive" className="h-10" />}>
-        <Trash2 aria-hidden /> Delete
+        <Trash2 aria-hidden /> Move to Trash
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete {item.name}?</DialogTitle>
+          <DialogTitle>Move {item.name} to Trash?</DialogTitle>
           <DialogDescription>
-            Everyone in this space loses it. This can’t be undone.
+            This hides it from the space and permanently revokes its private links. Managers can restore it from Trash under Passwords.
           </DialogDescription>
         </DialogHeader>
         <FormError>{error}</FormError>
@@ -518,15 +650,15 @@ function DeleteItem({ item }: { item: Item }) {
             disabled={pending}
             onClick={() =>
               run(async () => {
-                const result = await deleteItem(item.id);
+                const result = await changeTrash(item.id, item.updatedAt, "trash");
                 if (!result.ok) return result.error;
-                toast.success("Item deleted");
-                router.push("/");
+                toast.success("Moved to Trash");
+                router.push("/passwords");
                 await refresh();
               })
             }
           >
-            {pending ? "Deleting…" : "Delete for good"}
+            {pending ? "Moving…" : "Move to Trash"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -536,11 +668,13 @@ function DeleteItem({ item }: { item: Item }) {
 
 function EditItem({
   item: latest,
+  previous,
   space,
   onClose,
 }: {
   item: Item;
   space: Space;
+  previous?: string;
   onClose: () => void;
 }) {
   const { refresh } = useOpenVault();
@@ -551,17 +685,28 @@ function EditItem({
     name: item.name,
     address: item.address,
     username: item.username,
-    secret: item.secret,
+    secret: previous ?? item.secret,
+    environment: item.environment ?? "",
+    details: item.details ?? {},
+    customFields: item.customFields ?? [],
+    tags: item.tags ?? "",
     notes: item.notes,
     totpKey: item.totpKey ?? "",
   });
 
   async function save() {
-    const problem = checkDraft(item.type, draft);
+    const problem = checkDraft(item.type, draft, item.details?.sshKey);
     if (problem) return problem;
     const details = cleanDraft(draft);
-    const secretChangedAt = details.secret === item.secret ? item.secretChangedAt : timestamp();
-    const sealed = await sealItem({ type: item.type, ...details, secretChangedAt }, space, item.id);
+    const history = versionUpdate(item, details.secret, timestamp());
+    const keyChanged = (details.details.sshKey ?? "") !== cleanSshKey(item.details?.sshKey ?? "");
+    const keyChangedAt = keyChanged ? timestamp() : item.keyChangedAt;
+    const sealed = await sealItem(
+      { type: item.type, ...details, ...history, ...(keyChangedAt && { keyChangedAt }) },
+      space,
+      item.id,
+    );
+    if (sealed.encryptedData.length > 100_000) return "This entry is too large. Shorten its notes or fields.";
     const result = await updateItem({
       id: item.id,
       keyVersion: sealed.keyVersion,
@@ -587,11 +732,26 @@ function EditItem({
           void run(save);
         }}
       >
-        <ItemFields type={item.type} draft={draft} onChange={setDraft} startWithGenerator={false} />
+        <ItemFields
+          type={item.type}
+          draft={draft}
+          onChange={setDraft}
+          startWithGenerator={false}
+          withExtras={Boolean(item.notes || item.totpKey)}
+        />
         {draft.secret !== item.secret ? (
           <p className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm">
-            Saving replaces the old {ITEM_TYPES[item.type].secret.toLowerCase()} for good. Change it
-            on the site or system first.
+            {previous ? "Review the previous version before saving. " : ""}
+            Saving changes only Lokso. Check the {ITEM_TYPES[item.type].secret.toLowerCase()} and
+            expiration date on the service first. Everyone in this space can see the last five versions.
+          </p>
+        ) : null}
+        {["sshKey", "sshPassphrase"].some(
+          (key) => item.details?.[key] && draft.details[key] !== item.details[key],
+        ) ? (
+          <p className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm">
+            Saving removes the old SSH key or passphrase from Lokso, and we don’t keep a copy. Make
+            sure the server lets you in without it first.
           </p>
         ) : null}
         <FormError>{error}</FormError>

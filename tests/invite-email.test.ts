@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { account, auth, db, person, schema } from "./server-actions.ts";
+import { account, auth, db, person, schema, settled } from "./server-actions.ts";
 
 const { invites } = schema;
 const email = "new@example.invalid";
@@ -17,6 +17,8 @@ beforeEach(async () => {
   process.env.APP_URL = "https://vault.example.invalid/some/path";
   mock.method(console, "error", () => {});
   mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    // Using a backup code also emails its owner. See security-email.test.ts.
+    if (JSON.parse(init.body as string).subject.startsWith("Lokso:")) return Response.json({});
     sent.push({
       url,
       headers: init.headers as Record<string, string>,
@@ -25,7 +27,8 @@ beforeEach(async () => {
     return answer();
   });
 });
-afterEach(() => {
+afterEach(async () => {
+  await settled(); // Before the real fetch is back.
   mock.restoreAll();
   for (const name of ["RESEND_API_KEY", "EMAIL_FROM", "APP_URL"]) delete process.env[name];
 });

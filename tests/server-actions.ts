@@ -31,7 +31,7 @@ const STUBS: Record<string, string> = {
     "export const cookies = async () => globalThis.testCookies; export const headers = async () => new Headers();",
   "next/navigation": "export const redirect = () => { throw new Error('redirect') };",
   "next/server":
-    "export const connection = async () => {}; export const after = (work) => { globalThis.testAfter = work(); }; export const userAgent = () => ({ browser: { name: 'Test' }, os: {} });",
+    "export const connection = async () => {}; export const after = (work) => { globalThis.testAfter = Promise.all([globalThis.testAfter, work()]); }; export const userAgent = () => ({ browser: { name: 'Test' }, os: {} });",
 };
 const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
 registerHooks({
@@ -83,6 +83,15 @@ export const newKeys = () => ({
   authKey: key(),
   wrappedAccountKey: `v1.${key(12)}.${key(48)}`,
 });
+
+/** Waits for everything the actions left for later, such as emails. */
+export async function settled() {
+  const shared = globalThis as unknown as { testAfter?: Promise<unknown> };
+  for (let last; last !== shared.testAfter; ) {
+    last = shared.testAfter;
+    await last;
+  }
+}
 
 export async function person(isAdmin = false) {
   const id = randomUUID();

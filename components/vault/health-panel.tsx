@@ -1,5 +1,6 @@
 "use client";
 
+import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
@@ -71,11 +72,29 @@ export function useHealth(items: Item[]) {
   return health;
 }
 
-export function HealthPanel({ items }: { items: Item[] }) {
-  const health = useHealth(items);
+/** One line for small screens, where the whole panel would be far down the page. */
+export function HealthLine({ health }: { health: ReturnType<typeof useHealth> }) {
+  if (!health || health === "failed" || !health.affected) return null;
+  return (
+    <Link
+      href="/security"
+      className="flex items-center gap-3 rounded-[14px] border bg-card px-4 py-3 text-sm outline-none hover:border-violet-300 focus-visible:ring-3 focus-visible:ring-ring/50 lg:hidden"
+    >
+      <ShieldAlert className="size-5 shrink-0 text-amber-700" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <strong>{plural(health.affected, "password", "passwords")} to improve</strong>
+        <span className="block text-muted-foreground">Security score {health.score} of 100</span>
+      </span>
+      <span className="font-semibold text-primary">Review</span>
+    </Link>
+  );
+}
 
+export function HealthPanel({ health }: { health: ReturnType<typeof useHealth> }) {
   if (health === "failed") return null;
   if (!health) return <Skeleton className="h-40 rounded-[20px]" />;
+  // Only servers with SSH keys so far, and those aren't rated.
+  if (!health.checked) return null;
 
   const { score, weak, reused, old } = health;
   const problems = [

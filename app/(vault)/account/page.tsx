@@ -16,6 +16,7 @@ export default async function Page() {
   return (
     <ForgetOnLeave>
       <Account
+        email={user.email}
         isAdmin={user.isAdmin}
         backupCodesLeft={backupCodesLeft}
         emailsInvites={emailIsOn()}
