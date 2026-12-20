@@ -2,6 +2,7 @@
 
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { listenForExtension } from "./extension-bridge";
 import { checkAccess, loadVault, replaceOldKeyPair } from "@/app/(vault)/actions";
 import { lostAccess, type Access } from "@/lib/vault-access";
 import { createKeyPair } from "@/lib/crypto/identity";
@@ -66,6 +67,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const current = useRef<Vault | null>(null);
   const access = useRef<Access | null>(null);
   const deadline = useRef(0);
+  const checkIdle = useRef<() => void>(() => {});
   const expiry = useRef<number | undefined>(undefined);
 
   const lockThisTab = useCallback(() => {
@@ -148,6 +150,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if ((access.current && Date.now() >= deadline.current) ||
           Date.now() - lastActive >= getPreferences().lockMinutes * 60_000) lockThisTab();
     };
+    checkIdle.current = lockIfIdle;
     const onActivity = () => {
       // Check first: after the computer sleeps, the timer may not have run yet.
       lockIfIdle();
@@ -188,6 +191,14 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       for (const event of ACTIVITY) window.removeEventListener(event, onActivity);
     };
   }, [vault, refresh, lockThisTab, rememberAccess]);
+
+  useEffect(() => {
+    if (!vault || !contents || loadFailed) return;
+    return listenForExtension(vault.userId, contents, () => {
+      checkIdle.current();
+      return current.current === vault ? access.current : null;
+    });
+  }, [vault, contents, loadFailed]);
 
   const value = useMemo(
     () => ({ vault, contents, loadFailed, unlock, lock, refresh }),

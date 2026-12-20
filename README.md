@@ -1,4 +1,14 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+## Lokso browser extension
+
+1. Run `npm run extension` for `http://localhost:3000`. For a deployed vault, use `npm run extension -- https://vault.example.com` with your own trusted Lokso origin. Deploy the updated app too.
+2. Open `chrome://extensions` or `edge://extensions`, enable Developer mode, choose **Load unpacked** and select `build/extension`. Pin Lokso. After rebuilding, reload the extension and refresh the vault tab.
+3. Unlock Lokso and keep it open in the same browser window. Open a website's HTTPS sign-in page, click Lokso and choose a login. Check the displayed host before filling. The website can read filled fields. Review and submit the form yourself.
+
+The popup matches the saved website's exact HTTPS origin, including subdomain and port. A bare domain implies HTTPS. Only website logins are eligible. The initial version supports top-level forms with one visible password field and a same-origin POST action. It skips frames, password creation fields and forms with submit overrides.
+
+The extension requests access to the configured vault host and temporary access to the active tab when invoked. The vault checks current access and item versions before listing matches and again before sending the chosen login. The extension does not persist credentials. Releasing a login is recorded as a password copy in activity history, even if the target form subsequently changes.
+
+The manifest public key keeps the unpacked extension ID stable. A store release with a different ID requires updating the ID in `components/extension-bridge.ts`.
 
 ## Getting Started
 
