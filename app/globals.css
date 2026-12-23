@@ -11,10 +11,10 @@
 @media (prefers-reduced-motion: no-preference) {
   .vault-key {
     transform-origin: 90px 105px;
-    animation: vault-turn 2.4s ease-in-out infinite;
+    animation: vault-turn 1.8s ease-in-out infinite;
   }
   .vault-shackle {
-    animation: vault-lift 2.4s ease-in-out infinite;
+    animation: vault-lift 1.8s ease-in-out infinite;
   }
 }
 
@@ -26,6 +26,70 @@
 @keyframes vault-lift {
   0%, 35%, 85%, 100% { transform: translateY(0); }
   48%, 68% { transform: translateY(-13px); }
+}
+
+@property --score {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@keyframes score-fill { from { --score: 0%; } }
+@keyframes arrive { from { opacity: 0; translate: 0 6px; } }
+@keyframes confirm {
+  from { scale: .72; opacity: .4; }
+  65% { scale: 1.1; }
+}
+@keyframes ring-bell {
+  25% { rotate: 12deg; }
+  55% { rotate: -9deg; }
+  80% { rotate: 4deg; }
+}
+@keyframes nudge {
+  25%, 75% { translate: -3px; }
+  50% { translate: 3px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-arrive: cubic-bezier(.22, 1, .36, 1); }
+  .score-ring {
+    animation: score-fill 800ms var(--ease-arrive);
+    transition: --score 400ms var(--ease-arrive);
+  }
+  .vault-item, .welcome-step, .vault-empty, .vault-splash svg {
+    animation: arrive 220ms var(--ease-arrive) backwards;
+  }
+  .welcome-step:nth-child(2) { animation-delay: 50ms; }
+  .welcome-step:nth-child(3) { animation-delay: 100ms; }
+  .welcome-step:nth-child(n+4) { animation-delay: 150ms; }
+  .search-match {
+    animation: arrive 150ms var(--ease-arrive);
+    transition: background-color 120ms;
+  }
+  .vault-item { transition: translate 150ms var(--ease-arrive); }
+  @media (hover: hover) and (pointer: fine) {
+    .vault-item:hover { translate: 0 -2px; }
+    button:hover .notification-bell { animation: ring-bell 320ms ease; }
+  }
+  [data-slot="button"]:active:not(:disabled) { scale: .97; }
+  [data-slot="button"] > svg { transition: scale 150ms; }
+  [data-slot="button"]:hover > svg { scale: 1.06; }
+  .copy-check, .favorite-star, [data-sonner-toast][data-type="success"] [data-icon] {
+    animation: confirm 240ms ease-out;
+  }
+  form p[role="alert"]:not(.hidden) { animation: nudge 260ms ease-out; }
+  [data-slot="dialog-content"][data-open] {
+    animation-duration: 220ms;
+    animation-timing-function: cubic-bezier(.22, 1.25, .36, 1);
+  }
+  [data-slot="skeleton"] { animation-duration: 1.6s; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="skeleton"] {
+    animation: none;
+  }
+  [data-slot="button"] { transition: none; translate: none; }
 }
 
 @theme inline {

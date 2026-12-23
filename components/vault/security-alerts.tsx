@@ -1,5 +1,16 @@
 "use client";
 
+import {
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  LogIn,
+  type LucideIcon,
+  ShieldAlert,
+  ShieldX,
+  Smartphone,
+  TriangleAlert,
+} from "lucide-react";
 import Link from "next/link";
 import {
   createContext,
@@ -25,6 +36,7 @@ import {
   rememberMine,
   type Seen,
 } from "@/lib/alerts";
+import { cn } from "@/lib/utils";
 
 type AlertsValue = { alerts: Alert[]; failing: boolean; onDismiss: (alert: Alert) => void };
 const AlertsContext = createContext<AlertsValue>({ alerts: [], failing: false, onDismiss: () => {} });
@@ -124,6 +136,24 @@ export function AlertsProvider({
   return <AlertsContext value={value}>{children}</AlertsContext>;
 }
 
+const ICONS: Record<string, LucideIcon> = {
+  signed_in: LogIn,
+  sign_in_unfinished: TriangleAlert,
+  account_recovered: KeyRound,
+  password_changed: LockKeyhole,
+  phone_changed: Smartphone,
+  backup_code_used: KeyRound,
+  backup_codes_renewed: KeyRound,
+  phone_reset_asked: Smartphone,
+  phone_reset_approved: Smartphone,
+  phone_reset_used: Smartphone,
+  link_opened: Link2,
+  failed: ShieldX,
+  guessed: ShieldX,
+};
+/** Nobody got into the account with these, or it is often the owner. The rest are red. */
+const CALMER = ["signed_in", "link_opened", "failed", "guessed"];
+
 export function SecurityAlerts() {
   const { contents } = useOpenVault();
   const { alerts, failing, onDismiss } = useAlerts();
@@ -138,27 +168,45 @@ export function SecurityAlerts() {
     <section
       data-testid="alerts"
       aria-label="Please check"
-      className="rounded-[20px] border-[1.5px] border-red-200 bg-card p-5 sm:p-6"
+      className="rounded-[20px] overflow-hidden border-[1.5px] border-red-200 bg-card"
     >
-      {warning}
-      <h2 className="text-[19px] font-bold">Was this you?</h2>
-      <ul className="mt-2 divide-y">
+      <div className="flex items-center gap-3 border-b border-red-100 bg-red-50 px-5 py-4 sm:px-6">
+        <ShieldAlert aria-hidden className="size-6 shrink-0 text-red-700" />
+        <h2 className="text-[19px] font-bold">Was this you?</h2>
+      </div>
+      {warning ? <div className="px-5 pt-4 sm:px-6">{warning}</div> : null}
+      <ul className="divide-y px-5 sm:px-6">
         {alerts.map((alert) => {
           const item = contents.items.find((each) => each.id === alert.itemId);
           const text = alertText(alert, item?.name ?? "a password that’s gone");
           const times = alert.events.length ? alert.events : [{ id: "last", at: alert.last, device: null }];
           const seenOnly = ["failed", "guessed", "link_opened", "sign_in_unfinished"];
+          const Icon = ICONS[alert.action] ?? TriangleAlert;
           return (
-            <li key={alert.key} className="flex flex-wrap items-center gap-3 py-3">
-              <div className="min-w-0 flex-[1_1_14rem]">
-                <p className="text-[15px] font-semibold break-words">{text}</p>
+            <li
+              key={alert.key}
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-3 py-5 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-10 items-center justify-center rounded-xl",
+                  CALMER.includes(alert.action)
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-red-100 text-red-800",
+                )}
+              >
+                <Icon className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[15px] leading-snug font-semibold break-words">{text}</p>
                 <ul
                   tabIndex={times.length > 4 ? 0 : undefined}
                   aria-label={times.length > 4 ? "When it happened" : undefined}
-                  className="max-h-24 overflow-y-auto text-[13px] text-muted-foreground"
+                  className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-md text-[13px] text-muted-foreground [scrollbar-width:thin]"
                 >
                   {times.map(({ id, at, device }) => (
-                    <li key={id}>
+                    <li key={id} className="rounded-md bg-muted px-2 py-1 tabular-nums">
                       {alert.events.length ? "" : "Last time: "}
                       <time dateTime={new Date(at).toISOString()}>
                         {new Date(at).toLocaleString(undefined, {
@@ -170,7 +218,7 @@ export function SecurityAlerts() {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-sm text-muted-foreground">
+                <p className="mt-2.5 max-w-[70ch] text-sm leading-relaxed text-muted-foreground">
                   {alertAdvice(alert.action)}{" "}
                   <Link
                     href={
@@ -180,13 +228,18 @@ export function SecurityAlerts() {
                           : "/shared"
                         : "/account"
                     }
-                    className="font-semibold text-primary hover:underline"
+                    className="font-semibold whitespace-nowrap text-primary hover:underline"
                   >
                     {alert.action === "link_opened" ? "Open sharing" : "Open your account"}
                   </Link>
                 </p>
               </div>
-              <Button variant="outline" size="sm" onClick={() => onDismiss(alert)}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="col-start-2 justify-self-start sm:col-start-3"
+                onClick={() => onDismiss(alert)}
+              >
                 {seenOnly.includes(alert.action)
                   ? "OK, I’ve seen it"
                   : alert.count === 1

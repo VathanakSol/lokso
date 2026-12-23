@@ -195,7 +195,7 @@ export function Passwords({ firstSpaceId, favoritesOnly }: { firstSpaceId: strin
             ))}
           </ul>
         ) : (
-          <div className="grid justify-items-center gap-4 rounded-[20px] border border-dashed border-violet-300 bg-card p-8 text-center text-muted-foreground">
+          <div className="vault-empty grid justify-items-center gap-4 rounded-[20px] border border-dashed border-violet-300 bg-card p-8 text-center text-muted-foreground">
             <p>
               {items.length
                 ? "Nothing matches. Try another word or show everything."

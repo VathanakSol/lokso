@@ -1,7 +1,8 @@
 "use client";
 
 import { ItemTypeIcon } from "./item-type-icon";
-import { Copy } from "lucide-react";
+import { motion } from "motion/react";
+import { useCopyFeedback } from "./copy-feedback";
 import Link from "next/link";
 import { toast } from "sonner";
 import { recordUse } from "@/app/(vault)/actions";
@@ -27,6 +28,7 @@ export function ItemCard({
   expanded?: boolean;
   list?: boolean;
 }) {
+  const { icon, confirm } = useCopyFeedback();
   const { change } = useLibrary();
   // A server can have only an SSH key.
   const what = item.secret || !item.details?.sshKey ? "password" : "SSH key";
@@ -37,6 +39,7 @@ export function ItemCard({
       toast.error("Your browser blocked copying. Please try again.");
       return;
     }
+    confirm();
     change({ type: "access", id: item.id });
     toast.success(what === "password" ? "Password copied" : "SSH key copied", {
       description: clearNote(),
@@ -46,7 +49,7 @@ export function ItemCard({
   }
 
   return (
-    <li className={cn("grid min-w-0 grid-cols-1 content-between gap-3 rounded-[20px] border bg-card p-4", (list || !expanded) && "grid-cols-[minmax(0,1fr)_auto] items-center py-3", !expanded && "gap-1.5 pr-3")}>
+    <motion.li layout="position" transition={{ layout: { duration: 0.18 } }} className={cn("vault-item grid min-w-0 grid-cols-1 content-between gap-3 rounded-[20px] border bg-card p-4", (list || !expanded) && "grid-cols-[minmax(0,1fr)_auto] items-center py-3", !expanded && "gap-1.5 pr-3")}>
       <div className="flex min-w-0 items-center gap-2">
         <span
           className={cn(
@@ -86,7 +89,7 @@ export function ItemCard({
           className={cn("rounded-full", list ? "justify-self-start" : "w-full")}
           onClick={copy}
         >
-          <Copy aria-hidden /> <span className={list ? "max-sm:sr-only" : undefined}>Copy {what}</span>
+          {icon} <span className={list ? "max-sm:sr-only" : undefined}>Copy {what}</span>
           <span className="sr-only"> for {item.name}</span>
         </Button>
       ) : (
@@ -99,11 +102,11 @@ export function ItemCard({
             title={`Copy ${what}`}
             onClick={copy}
           >
-            <Copy aria-hidden /> <span className="max-sm:hidden">Copy</span>
+            {icon} <span className="max-sm:hidden">Copy</span>
           </Button>
           <Favorite item={item} />
         </div>
       )}
-    </li>
+    </motion.li>
   );
 }

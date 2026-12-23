@@ -68,7 +68,7 @@ export function Favorite({ item }: { item: { id: string; name: string } }) {
     <Button variant="ghost" size="icon-sm" aria-label={"Favorite " + item.name}
       aria-pressed={active} title={active ? "Remove from favorites" : "Add to favorites"}
       onClick={() => change({ type: "favorite", id: item.id })}>
-      <Star aria-hidden className={active ? "fill-current text-primary" : "text-muted-foreground"} />
+      <Star aria-hidden className={active ? "favorite-star fill-current text-primary" : "text-muted-foreground"} />
     </Button>
   );
 }

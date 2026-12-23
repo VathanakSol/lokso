@@ -1,5 +1,7 @@
 "use client";
 
+import { motion, MotionConfig } from "motion/react";
+import { useEffect, useRef } from "react";
 import { CircleQuestionMark, Lock, LogOut, Plus, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -49,6 +51,17 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
   const { vault, contents, loadFailed, lock, refresh } = useVault();
   const unlocked = vault?.userId === user.id;
 
+  const main = useRef<HTMLElement>(null);
+  const ready = unlocked && !!contents;
+  useEffect(() => {
+    if (!ready || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const entrance = main.current?.animate(
+      [{ opacity: 0.65, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: 240, easing: "cubic-bezier(.22,1,.36,1)" },
+    );
+    return () => entrance?.cancel();
+  }, [pathname, ready]);
+
   if (unlocked && !contents && !loadFailed) return <VaultSplash onLock={lock} />;
 
   async function leave() {
@@ -59,6 +72,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
 
   return (
     <AlertsProvider key={user.id} userId={user.id} open={unlocked && contents !== null}>
+      <MotionConfig reducedMotion="user">
       <InboxProvider key={String(unlocked && !!contents)} active={unlocked && !!contents}>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 sm:px-8">
         <Link href="/" aria-label="Lokso home">
@@ -80,8 +94,12 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
                   key={href}
                   href={href}
                   aria-current={here ? "page" : undefined}
-                  className="inline-flex h-10 items-center gap-2 rounded-full px-4 text-[15px] max-sm:px-2.5 max-sm:text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:bg-secondary aria-[current=page]:text-secondary-foreground"
+                  className="relative isolate inline-flex h-10 items-center gap-2 rounded-full px-4 text-[15px] max-sm:px-2.5 max-sm:text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:hover:bg-transparent aria-[current=page]:text-secondary-foreground"
                 >
+                  {here && (
+                    <motion.span aria-hidden layoutId="vault-nav" className="absolute inset-0 -z-10 rounded-full bg-secondary"
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }} />
+                  )}
                   {label}
                   {href === "/shared" ? (
                     <Count value={contents?.pending.length ?? 0} label="waiting" />
@@ -140,7 +158,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
           </DropdownMenu>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[1200px] px-4 py-9 sm:px-8">
+      <main ref={main} className="mx-auto w-full max-w-[1200px] px-4 py-9 sm:px-8">
         {!unlocked ? (
           <UnlockForm name={user.name} userId={user.id} />
         ) : contents ? (
@@ -155,6 +173,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
         )}
       </main>
       </InboxProvider>
+      </MotionConfig>
     </AlertsProvider>
   );
 }

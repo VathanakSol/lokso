@@ -35,10 +35,10 @@ export function ScoreRing({ score, large = false }: { score: number; large?: boo
       role="img"
       aria-label={`Security score ${score} out of 100`}
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full",
+        "score-ring flex shrink-0 items-center justify-center rounded-full",
         large ? "size-30" : "size-19",
       )}
-      style={{ background: `conic-gradient(${color} 0 ${score}%, var(--border) ${score}% 100%)` }}
+      style={{ "--score": `${score}%`, background: `conic-gradient(${color} var(--score), var(--border) 0)` } as React.CSSProperties}
     >
       <span
         className={cn(

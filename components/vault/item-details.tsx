@@ -5,6 +5,7 @@ import { Favorite, useLibrary } from "./library";
 import { tagsOf } from "@/lib/library";
 import { useSecretVisibility } from "@/components/use-secret-visibility";
 
+import { useCopyFeedback } from "./copy-feedback";
 import { Copy, ExternalLink, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -30,6 +31,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useOpenVault } from "@/components/vault-provider";
 import { clearNote, copySecret } from "@/lib/clipboard";
 import { type LoginCode, loginCode, parseLoginCodeKey } from "@/lib/crypto/login-code";
@@ -118,10 +120,11 @@ function Row({
   );
 }
 
-function CopyButton({ label, onCopy }: { label: string; onCopy: () => void }) {
+function CopyButton({ label, onCopy }: { label: string; onCopy: () => Promise<boolean> }) {
+  const { icon, confirm } = useCopyFeedback();
   return (
-    <Button variant="secondary" className="h-10" onClick={onCopy}>
-      <Copy aria-hidden /> Copy<span className="sr-only"> {label}</span>
+    <Button variant="secondary" className="h-10" onClick={async () => { if (await onCopy()) confirm(); }}>
+      {icon} Copy<span className="sr-only"> {label}</span>
     </Button>
   );
 }
@@ -154,7 +157,10 @@ function ViewItem({
   const codeKey = item.totpKey ? parseLoginCodeKey(item.totpKey) : null;
 
   const loadInfo = useCallback(
-    () => loadItemInfo(item.id).then(setInfo, () => setInfo("failed")),
+    () => loadItemInfo(item.id).then(
+        (result) => setInfo(result ?? "failed"),
+        () => setInfo("failed"),
+      ),
     [item.id],
   );
   useEffect(() => {
@@ -180,12 +186,13 @@ function ViewItem({
       await copySecret(text);
     } catch {
       toast.error("Your browser blocked copying. Please try again.");
-      return;
+      return false;
     }
     toast.success(`${what} copied`, {
       description: clearNote(),
     });
     if (action) void report(action);
+    return true;
   }
 
   return (
@@ -413,7 +420,7 @@ function ViewItem({
 
 function CustomRow({ label, value, onShow, onCopy, onRestore }: {
   onRestore?: () => void;
-  label: string; value: string; onShow: () => void; onCopy: () => void;
+  label: string; value: string; onShow: () => void; onCopy: () => Promise<boolean>;
 }) {
   const [shown, setShown] = useSecretVisibility();
   return (
@@ -434,7 +441,7 @@ function CustomRow({ label, value, onShow, onCopy, onRestore }: {
   );
 }
 
-function LoginCodeRow({ codeKey, onCopy }: { codeKey: LoginCode; onCopy: (code: string) => void }) {
+function LoginCodeRow({ codeKey, onCopy }: { codeKey: LoginCode; onCopy: (code: string) => Promise<boolean> }) {
   const { period } = codeKey;
   const [key] = useState(codeKey);
   const [state, setState] = useState<{ code: string; left: number } | null>(null);
@@ -486,6 +493,49 @@ function LoginCodeRow({ codeKey, onCopy }: { codeKey: LoginCode; onCopy: (code: 
   );
 }
 
+const ASIDE = "grid flex-[1_1_300px] gap-4 lg:max-w-95";
+
+/** The same size and place as the real column, so the page does not jump when it arrives. */
+function AsideSkeleton({ canManage }: { canManage: boolean }) {
+  return (
+    <aside className={cn(ASIDE, "motion-reduce:**:animate-none")}>
+      <span role="status" className="sr-only">
+        Loading who can see this and its activity…
+      </span>
+      <section className="grid gap-3.5 rounded-[20px] border bg-card p-5.5">
+        <h2 className="text-[17px] font-bold">Who can see this</h2>
+        <div aria-hidden className="grid gap-3.5">
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-10 shrink-0 rounded-full" />
+            <Skeleton className="h-4 w-36" />
+          </div>
+          <div className="flex h-5 items-center justify-between gap-3">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-4 w-20" />
+          </div>
+          {canManage ? (
+            <div className="grid gap-2">
+              <Skeleton className="my-0.5 h-4 w-40" />
+              <Skeleton className="my-0.5 h-4 w-60 max-w-full" />
+            </div>
+          ) : null}
+        </div>
+      </section>
+      <section className="grid gap-3.5 rounded-[20px] border bg-card p-5.5">
+        <h2 className="text-[17px] font-bold">Recent activity</h2>
+        <div aria-hidden className="grid gap-3.5">
+          {Array.from({ length: 5 }, (_, index) => (
+            <div key={index} className="grid gap-1.5 py-0.5">
+              <Skeleton className={index % 2 ? "h-4 w-40" : "h-4 w-48"} />
+              <Skeleton className="h-3 w-32" />
+            </div>
+          ))}
+        </div>
+      </section>
+    </aside>
+  );
+}
+
 function ItemAside({
   info,
   item,
@@ -496,7 +546,7 @@ function ItemAside({
   space: Space;
 }) {
   const { userId } = useOpenVault();
-  if (!info) return null;
+  if (!info) return <AsideSkeleton canManage={space.role === "manage"} />;
   if (info === "failed") {
     return (
       <p className="flex-[1_1_300px] text-sm text-muted-foreground">
@@ -505,7 +555,7 @@ function ItemAside({
     );
   }
   return (
-    <aside className="grid flex-[1_1_300px] gap-4 lg:max-w-95">
+    <aside className={ASIDE}>
       <section className="grid gap-3.5 rounded-[20px] border bg-card p-5.5">
         <h2 className="text-[17px] font-bold">Who can see this</h2>
         <div className="flex flex-wrap items-center gap-3">

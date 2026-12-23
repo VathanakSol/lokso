@@ -33,7 +33,7 @@ function Step({
   children: React.ReactNode;
 }) {
   return (
-    <li className="flex gap-4 rounded-[20px] border bg-card p-5 sm:p-6">
+    <li className="welcome-step flex gap-4 rounded-[20px] border bg-card p-5 sm:p-6">
       <span
         className={cn(
           "flex size-8 shrink-0 items-center justify-center rounded-full font-bold text-white",

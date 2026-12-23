@@ -59,7 +59,7 @@ export function QuickSearch() {
           </p>
           {results.slice(0, 30).map(item => (
             <Link key={item.id} href={`/items/${item.id}`} prefetch={false} onClick={() => toggle(false)}
-              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-xl px-3 py-2 hover:bg-muted focus-visible:bg-secondary">
+              className="search-match grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-xl px-3 py-2 hover:bg-muted focus-visible:bg-secondary">
               <span className="row-span-2 inline-flex text-muted-foreground">
                 <ItemTypeIcon type={item.type} size={18} />
               </span>

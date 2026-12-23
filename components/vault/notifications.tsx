@@ -145,7 +145,7 @@ export function Notifications() {
     <Dialog open={open} onOpenChange={next => { setOpen(next); if (next) void reload(); }}>
       <DialogTrigger render={<Button variant="outline" size="icon" className="relative" />}
         aria-label={`Notifications (${count})`} title="Notifications">
-        <Bell aria-hidden />
+        <Bell className="notification-bell" aria-hidden />
         {count > 0 && <span className="absolute -top-2 -right-2 rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
           {count > 99 ? "99+" : count}
         </span>}
