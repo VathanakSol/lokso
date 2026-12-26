@@ -34,7 +34,7 @@ function choice(text, detail, onclick) {
   if (detail) add(button, "small", detail);
 }
 
-function saveForm({ spaces, host, username, send }) {
+function saveForm({ spaces, templates, host, username, send }) {
   if (!spaces.length) {
     add(list, "p", "To save this login, first make a space in Lokso that you can add to.");
     return;
@@ -46,10 +46,18 @@ function saveForm({ spaces, host, username, send }) {
   const space = add(add(form, "label", "Space"), "select");
   for (const { id, name } of spaces) add(space, "option", name, { value: id });
   add(form, "small", "Everyone in the space can see it.");
+  let template = null;
+  if (templates.length) {
+    template = add(add(form, "label", "Template"), "select");
+    add(template, "option", "None", { value: "" });
+    for (const { id, label } of templates) add(template, "option", label, { value: id });
+    add(form, "small", "Adds its tags and fields. The site, username and password stay as typed.");
+  }
   add(form, "button", "Save to Lokso", { type: "submit", className: "main" });
   form.onsubmit = event => {
     event.preventDefault();
-    if (name.value.trim()) send({ name: name.value.trim(), spaceId: space.value });
+    if (!name.value.trim()) return;
+    send({ name: name.value.trim(), spaceId: space.value, ...(template?.value && { templateId: template.value }) });
   };
 }
 
@@ -127,7 +135,9 @@ async function start() {
         choice(`Update ${item.name}`, `Replace its password with the one typed here${item.username ? ` (${item.username})` : ""}`,
           () => send({ id: item.id }));
       }
-      saveForm({ spaces: message.spaces ?? [], host, username: typed.username, send });
+      const templates = (Array.isArray(message.templates) ? message.templates : [])
+        .filter(each => typeof each?.id === "string" && typeof each?.label === "string");
+      saveForm({ spaces: message.spaces ?? [], templates, host, username: typed.username, send });
     });
     port.postMessage({ origin });
   });

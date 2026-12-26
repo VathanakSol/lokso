@@ -49,8 +49,8 @@ export function ItemCard({
   }
 
   return (
-    <motion.li layout="position" transition={{ layout: { duration: 0.18 } }} className={cn("vault-item grid min-w-0 grid-cols-1 content-between gap-3 rounded-[20px] border bg-card p-4", (list || !expanded) && "grid-cols-[minmax(0,1fr)_auto] items-center py-3", !expanded && "gap-1.5 pr-3")}>
-      <div className="flex min-w-0 items-center gap-2">
+    <motion.li layout="position" transition={{ layout: { duration: 0.18 } }} className={cn(expanded ? "vault-item" : "home-row", "grid min-w-0 grid-cols-1 content-between gap-3 p-4", expanded && "rounded-[20px] border bg-card", (list || !expanded) && "grid-cols-[minmax(0,1fr)_auto] items-center py-3", !expanded && "gap-1.5 px-3 sm:gap-5 sm:py-3.5 sm:pl-5 first:rounded-t-[20px] last:rounded-b-[20px] hover:bg-muted/50")}>
+      <div className={cn("flex min-w-0 items-center gap-2", !expanded && "sm:gap-3")}>
         <span
           className={cn(
             "flex size-11 shrink-0 items-center justify-center rounded-[14px] font-extrabold",
@@ -59,14 +59,22 @@ export function ItemCard({
         >
           <ItemTypeIcon type={item.type} />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 flex-1", !expanded && "grid grid-cols-1 items-center gap-y-0.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4")}>
           <h3 className="truncate text-[15px] font-bold" title={item.name}>
             <Link href={`/items/${item.id}`} className="hover:text-primary hover:underline">
               {item.name}
             </Link>
           </h3>
-          {item.environment && <Badge variant="secondary">{item.environment}</Badge>}
-          <p className="truncate text-[13px] text-muted-foreground">
+          {item.environment && (
+            <Badge
+              variant={expanded ? "secondary" : "outline"}
+              className={expanded ? undefined : "h-6 max-w-full px-2 text-xs text-muted-foreground max-sm:mt-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:max-w-32"}
+            >
+              {!expanded && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-violet-500" />}
+              <span className="truncate" title={item.environment}>{item.environment}</span>
+            </Badge>
+          )}
+          <p className="col-start-1 row-start-2 truncate text-[13px] text-muted-foreground">
             {expanded && !list ? (
               <>
                 {space && <span className="block truncate">{space}</span>}

@@ -25,20 +25,20 @@ export function copyText(text: string, done: string) {
   );
 }
 
-export function MySafetyCode() {
+export function MySafetyCode({ modal = false }: { modal?: boolean } = {}) {
   const { contents } = useOpenVault();
   if (!contents.identity) return null;
   const { safetyCode } = contents.identity;
   return (
-    <section className="grid gap-3.5 rounded-[20px] border bg-card p-6">
+    <section className={modal ? "grid gap-4" : "grid gap-3.5 rounded-[20px] border bg-card p-6"}>
       <div className="grid gap-1.5">
-        <h2 className="text-lg font-bold">Your safety code</h2>
+        {modal ? <DialogTitle>Your safety code</DialogTitle> : <h2 className="text-lg font-bold">Your safety code</h2>}
         <p className="text-sm leading-normal text-muted-foreground">
           Give this to teammates you share with, in either direction. It proves it’s really you. It
           isn’t a secret, but send it by chat or phone.
         </p>
       </div>
-      <p data-testid="safety-code" className="font-mono text-[15px] font-semibold break-words">
+      <p data-testid="safety-code" className="rounded-xl bg-muted p-3 font-mono text-[15px] font-semibold break-words">
         {safetyCode}
       </p>
       <Button

@@ -56,7 +56,7 @@
     animation: score-fill 800ms var(--ease-arrive);
     transition: --score 400ms var(--ease-arrive);
   }
-  .vault-item, .welcome-step, .vault-empty, .vault-splash svg {
+  .vault-item, .home-row, .space-card, .welcome-step, .vault-empty, .vault-splash svg {
     animation: arrive 220ms var(--ease-arrive) backwards;
   }
   .welcome-step:nth-child(2) { animation-delay: 50ms; }
@@ -66,9 +66,17 @@
     animation: arrive 150ms var(--ease-arrive);
     transition: background-color 120ms;
   }
-  .vault-item { transition: translate 150ms var(--ease-arrive); }
+  .space-card:nth-child(2) { animation-delay: 35ms; }
+  .space-card:nth-child(3) { animation-delay: 70ms; }
+  .space-card:nth-child(n+4) { animation-delay: 105ms; }
+  li.space-card:focus-within { animation-delay: -220ms; }
+  .home-row { transition: background-color 150ms; }
+  .vault-search { transition: border-color 160ms, box-shadow 160ms; }
+  .vault-search > svg:first-child { transition: scale 180ms var(--ease-arrive); }
+  .vault-search:focus-within > svg:first-child { scale: 1.1; }
+  .vault-item, .space-card { transition: translate 150ms var(--ease-arrive); }
   @media (hover: hover) and (pointer: fine) {
-    .vault-item:hover { translate: 0 -2px; }
+    .vault-item:hover, .space-card:hover { translate: 0 -2px; }
     button:hover .notification-bell { animation: ring-bell 320ms ease; }
   }
   [data-slot="button"]:active:not(:disabled) { scale: .97; }

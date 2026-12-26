@@ -1,6 +1,5 @@
 "use client";
 
-import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
@@ -72,24 +71,6 @@ export function useHealth(items: Item[]) {
   return health;
 }
 
-/** One line for small screens, where the whole panel would be far down the page. */
-export function HealthLine({ health }: { health: ReturnType<typeof useHealth> }) {
-  if (!health || health === "failed" || !health.affected) return null;
-  return (
-    <Link
-      href="/security"
-      className="flex items-center gap-3 rounded-[14px] border bg-card px-4 py-3 text-sm outline-none hover:border-violet-300 focus-visible:ring-3 focus-visible:ring-ring/50 lg:hidden"
-    >
-      <ShieldAlert className="size-5 shrink-0 text-amber-700" aria-hidden />
-      <span className="min-w-0 flex-1">
-        <strong>{plural(health.affected, "password", "passwords")} to improve</strong>
-        <span className="block text-muted-foreground">Security score {health.score} of 100</span>
-      </span>
-      <span className="font-semibold text-primary">Review</span>
-    </Link>
-  );
-}
-
 export function HealthPanel({ health }: { health: ReturnType<typeof useHealth> }) {
   if (health === "failed") return null;
   if (!health) return <Skeleton className="h-40 rounded-[20px]" />;
@@ -120,12 +101,13 @@ export function HealthPanel({ health }: { health: ReturnType<typeof useHealth> }
 
   return (
     <section className="grid gap-4 rounded-[20px] border bg-card p-5.5">
+      <h2 className="text-xl font-bold">Security overview</h2>
       <div className="flex items-center gap-4">
         <ScoreRing score={score} />
         <div>
-          <h2 className="text-lg font-bold">
+          <p className="text-lg font-bold">
             {score >= 80 ? "Looking good" : score >= 50 ? "Could be safer" : "Needs attention"}
-          </h2>
+          </p>
           <p className="mt-1 text-sm text-muted-foreground">
             {problems.length ? "Changing these will make you safer." : "Nothing to fix right now."}
           </p>
@@ -140,9 +122,6 @@ export function HealthPanel({ health }: { health: ReturnType<typeof useHealth> }
             >
               <div className="min-w-0 flex-1">
                 <strong className="block">{problem.title}</strong>
-                <span className="text-muted-foreground">
-                  <ItemNames items={problem.items} />
-                </span>
               </div>
               <Link
                 href={`/security#${problem.key}`}
@@ -159,7 +138,7 @@ export function HealthPanel({ health }: { health: ReturnType<typeof useHealth> }
         href="/security"
         className="justify-self-start text-sm font-semibold text-primary hover:underline"
       >
-        Open the security check
+        View security
       </Link>
     </section>
   );

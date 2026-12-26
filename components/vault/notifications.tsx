@@ -192,7 +192,7 @@ export function Notifications() {
             {resets === 1 ? "A teammate" : `${resets} teammates`} lost their phone. Check who it is
           </Link>}
           {backups.map(space => (
-            <Link key={space.id} href="/security#backups" onClick={close} className="hover:underline">
+            <Link key={space.id} href="/security?tab=settings#backups" onClick={close} className="hover:underline">
               Back up {space.name} · {space.message}
             </Link>
           ))}

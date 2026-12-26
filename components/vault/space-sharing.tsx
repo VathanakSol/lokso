@@ -439,7 +439,7 @@ function AddPerson(props: { space: Space; sharing: Sharing; reload: () => Promis
   );
 }
 
-function AddPersonForm({
+export function AddPersonForm({
   onAdded,
   request,
   space,
@@ -450,7 +450,7 @@ function AddPersonForm({
   request?: Incoming;
   space: Space;
   sharing: Sharing;
-  reload: () => Promise<void>;
+  reload?: () => Promise<void>;
 }) {
   const { contents, refresh } = useOpenVault();
   const { error, pending, run } = useSubmit();
@@ -481,7 +481,7 @@ function AddPersonForm({
     }
     onAdded();
     toast.success(request ? "Access approved" : "Space shared");
-    await Promise.all([reload(), refresh(), reloadInbox()]);
+    await Promise.all([reload?.(), refresh(), reloadInbox()]);
   }
 
   async function submit() {

@@ -151,6 +151,7 @@ test("health finds weak, reused and old passwords", async () => {
   assert.equal(names(health.weak), "weak");
   assert.equal(names(health.reused), "a,b");
   assert.equal(names(health.old), "old");
+  assert.equal(names(health.strong), "good");
   assert.equal(health.affected, 4);
   const overlap = checkHealth([make("a", "same"), make("b", "same")], () => 0);
   assert.equal(overlap.affected, 2);
@@ -183,4 +184,19 @@ test("environment and typed fields round trip inside encrypted items only", asyn
   assert.equal(opened.items[0].environment, "Staging");
   assert.deepEqual(opened.items[0].details, details);
   assert.deepEqual(opened.items[0].customFields, customFields);
+});
+
+test("health counts overlapping findings once and excludes entries without passwords", () => {
+  const entries = ["a", "b", "c", "d"].map((id, index) => ({
+    ...item, id, spaceId: "s", updatedAt: 0, lastUsedAt: 0,
+    secret: ["same", "same", "unique", ""][index],
+    secretChangedAt: index === 0 ? 0 : Date.now(),
+  }));
+  const health = checkHealth(entries, value => value === "same" ? 0 : 4);
+  assert.equal(health.checked, 3);
+  assert.equal(health.affected, 2);
+  assert.equal(health.weak.length, 2);
+  assert.equal(health.reused.length, 2);
+  assert.equal(health.old.length, 1);
+  assert.deepEqual(health.strong.map(entry => entry.id), ["c"]);
 });

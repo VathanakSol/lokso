@@ -46,3 +46,7 @@ export function websiteLink(address: string): string | null {
   const { protocol, href } = new URL(url);
   return protocol === "https:" || protocol === "http:" ? href : null;
 }
+
+export function confirmsSpaceDeletion(name: string, typed: string) {
+  return typed.trim().length > 0 && typed.trim() === name.trim();
+}

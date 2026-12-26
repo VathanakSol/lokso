@@ -108,7 +108,7 @@ export function alertText({ action, count }: Alert, item: string) {
   const times =
     count === 1 ? "" : count >= MOST_TRIES ? ` ${MOST_TRIES} times or more` : ` ${count} times`;
   const texts: Record<string, string> = {
-    signed_in: `Your account was signed in to in another session${times}`,
+    signed_in: `Someone signed in to your account from another session${times}`,
     sign_in_unfinished: `Someone had your master password or recovery key right, but didn’t finish signing in${times}`,
     account_recovered: `Your recovery key was used to get into your account${times}`,
     password_changed: `Your master password was changed${times}`,

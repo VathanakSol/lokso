@@ -214,6 +214,10 @@ export async function openVault(
 }
 
 /** Makes a space only this user can open. Only `upload` may be sent to the server. */
+export function sealSpaceName({ id, keyVersion, key }: Pick<Space, "id" | "keyVersion" | "key">, name: string) {
+  return encrypt(key, encode(name), "space-name", nameOwner(id, keyVersion));
+}
+
 export async function sealNewSpace(name: string, accountKey: CryptoKey, userId: string) {
   const id = crypto.randomUUID();
   const keyVersion = 1;
@@ -223,7 +227,7 @@ export async function sealNewSpace(name: string, accountKey: CryptoKey, userId: 
     space: { id, keyVersion, key },
     upload: {
       id,
-      encryptedName: await encrypt(key, encode(name), "space-name", nameOwner(id, keyVersion)),
+      encryptedName: await sealSpaceName({ id, keyVersion, key }, name),
       wrappedKey: await encrypt(accountKey, raw, "space-key", keyOwner(id, keyVersion, userId)),
     },
   };

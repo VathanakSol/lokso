@@ -151,6 +151,61 @@ const ICONS: Record<string, LucideIcon> = {
   failed: ShieldX,
   guessed: ShieldX,
 };
+const FEW_TIMES = 3;
+
+/** When an alert happened, newest first, with the rest behind a button so a long list stays calm. */
+function AlertTimes({
+  times,
+  last,
+}: {
+  times: { id: string; at: number; device: string | null }[];
+  last: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const sorted = [...times].sort((a, b) => b.at - a.at);
+  const shown = open ? sorted : sorted.slice(0, FEW_TIMES);
+  const hidden = sorted.length - shown.length;
+  return (
+    <div className="mt-2.5">
+      <ul
+        aria-label="When it happened"
+        className="divide-y divide-border/70 overflow-hidden rounded-xl border bg-muted/40 text-[13px]"
+      >
+        {shown.map(({ id, at, device }) => {
+          const date = new Date(at);
+          return (
+            <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2">
+              <time dateTime={date.toISOString()} className="font-medium tabular-nums text-foreground">
+                {last ? "Last time: " : ""}
+                {date.toLocaleDateString(undefined, { dateStyle: "medium" })}
+                <span className="text-muted-foreground">
+                  {" · "}
+                  {date.toLocaleTimeString(undefined, { timeStyle: "short" })}
+                </span>
+              </time>
+              {device ? (
+                <span className="ml-auto rounded-md bg-card px-2 py-0.5 text-xs text-muted-foreground">
+                  {device}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {sorted.length > FEW_TIMES ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="mt-1.5 text-[13px] font-semibold text-primary hover:underline"
+        >
+          {open ? "Show fewer" : `Show ${hidden} more`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** Nobody got into the account with these, or it is often the owner. The rest are red. */
 const CALMER = ["signed_in", "link_opened", "failed", "guessed"];
 
@@ -200,24 +255,7 @@ export function SecurityAlerts() {
               </span>
               <div className="min-w-0">
                 <p className="text-[15px] leading-snug font-semibold break-words">{text}</p>
-                <ul
-                  tabIndex={times.length > 4 ? 0 : undefined}
-                  aria-label={times.length > 4 ? "When it happened" : undefined}
-                  className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-md text-[13px] text-muted-foreground [scrollbar-width:thin]"
-                >
-                  {times.map(({ id, at, device }) => (
-                    <li key={id} className="rounded-md bg-muted px-2 py-1 tabular-nums">
-                      {alert.events.length ? "" : "Last time: "}
-                      <time dateTime={new Date(at).toISOString()}>
-                        {new Date(at).toLocaleString(undefined, {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
-                      </time>
-                      {device ? ` · ${device}` : ""}
-                    </li>
-                  ))}
-                </ul>
+                <AlertTimes times={times} last={!alert.events.length} />
                 <p className="mt-2.5 max-w-[70ch] text-sm leading-relaxed text-muted-foreground">
                   {alertAdvice(alert.action)}{" "}
                   <Link

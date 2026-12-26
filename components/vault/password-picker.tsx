@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, RefreshCw } from "lucide-react";
+import { Check, Copy, Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { PasswordField } from "@/components/auth/form-parts";
@@ -9,7 +9,9 @@ import { Input } from "@/components/ui/input";
 import { copySecret } from "@/lib/clipboard";
 import { DEFAULT_OPTIONS, generatePassword, type GeneratorOptions } from "@/lib/crypto/generator";
 import { type Assess, loadAssessment } from "@/lib/password-health";
+import { describe, MOST_PRESETS, presetFrom, sameOptions } from "@/lib/presets";
 import { cn } from "@/lib/utils";
+import { useOptionalLibrary } from "./library";
 
 const STRENGTH = [
   { label: "Very easy to guess.", bar: "bg-red-600", text: "text-red-700" },
@@ -178,7 +180,104 @@ export function PasswordPicker({
               </Button>
             ))}
           </div>
+          <Presets options={options} onPick={update} />
         </>
+      ) : null}
+    </div>
+  );
+}
+
+/** Named settings saved in this browser. Missing where the library is not loaded. */
+function Presets({
+  options,
+  onPick,
+}: {
+  options: GeneratorOptions;
+  onPick: (options: GeneratorOptions) => void;
+}) {
+  const library = useOptionalLibrary();
+  const [naming, setNaming] = useState<string | null>(null);
+  if (!library) return null;
+  const { state, change } = library;
+  const saved = state.presets.some((preset) => sameOptions(preset.options, options));
+
+  function save() {
+    change({ type: "savePreset", preset: presetFrom(naming ?? "", options) });
+    toast.success("Settings saved on this browser");
+    setNaming(null);
+  }
+
+  return (
+    <div className="grid gap-2 border-t border-violet-200 pt-3">
+      <span className="text-[13px] font-semibold text-muted-foreground">Saved settings</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {state.presets.map((preset) => {
+          const active = sameOptions(preset.options, options);
+          return (
+            <span
+              key={preset.id}
+              className={cn(
+                "inline-flex items-center rounded-full border bg-card text-[13px]",
+                active && "border-violet-300 bg-secondary text-secondary-foreground",
+              )}
+            >
+              <button
+                type="button"
+                aria-pressed={active}
+                title={describe(preset.options)}
+                onClick={() => onPick(preset.options)}
+                className="max-w-48 truncate rounded-full py-1 pr-1 pl-3 font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                {preset.label}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete saved settings ${preset.label}`}
+                onClick={() => change({ type: "deletePreset", id: preset.id })}
+                className="mr-1 rounded-full p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <X aria-hidden className="size-3.5" />
+              </button>
+            </span>
+          );
+        })}
+        {naming === null ? (
+          saved ? null : (
+            <Button variant="ghost" size="sm" onClick={() => setNaming("")}>
+              <Plus aria-hidden /> Save these settings
+            </Button>
+          )
+        ) : (
+          <span className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label="Name for these settings"
+              placeholder={describe(options)}
+              value={naming}
+              maxLength={40}
+              autoComplete="off"
+              onChange={(event) => setNaming(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  save();
+                }
+                if (event.key === "Escape") setNaming(null);
+              }}
+              className="h-8 w-48"
+            />
+            <Button size="sm" onClick={save}>
+              Save
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setNaming(null)}>
+              Cancel
+            </Button>
+          </span>
+        )}
+      </div>
+      {naming !== null && state.presets.length >= MOST_PRESETS ? (
+        <p className="text-[13px] text-amber-700">
+          You have {MOST_PRESETS} saved settings. Saving this removes the oldest.
+        </p>
       ) : null}
     </div>
   );

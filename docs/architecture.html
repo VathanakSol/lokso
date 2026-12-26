@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lokso · System architecture</title>
+<style>
+  :root {
+    --primary: #6d28d9; --primary-soft: #ede9fe; --text: #1e1b2e; --muted: #5f5a78;
+    --bg: #f7f6fb; --card: #ffffff; --border: #ecebf3;
+    --browser: #eef2ff; --browser-b: #a5b4fc; --server: #fff7ed; --server-b: #fdba74;
+    --data: #ecfdf5; --data-b: #6ee7b7; --ext: #fdf2f8; --ext-b: #f9a8d4;
+    --lock: #15803d; --warn: #b45309;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  code, .mono { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: .86em; }
+  code { background: var(--primary-soft); color: #4c1d95; padding: 1px 5px; border-radius: 5px; }
+  header { background: linear-gradient(135deg, #4c1d95, var(--primary)); color: #fff; padding: 40px 24px 34px; }
+  header .wrap { max-width: 1180px; margin: 0 auto; }
+  header h1 { margin: 0 0 6px; font-size: 32px; letter-spacing: -.02em; }
+  header p { margin: 0; max-width: 760px; opacity: .9; }
+  nav { position: sticky; top: 0; z-index: 5; background: rgba(247,246,251,.92); backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--border); }
+  nav .wrap { max-width: 1180px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; gap: 6px; }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 13px; padding: 5px 10px; border-radius: 999px; }
+  nav a:hover { background: var(--primary-soft); color: var(--primary); }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 60px; display: grid; gap: 28px; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 26px; }
+  h2 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
+  h3 { margin: 0 0 8px; font-size: 16px; }
+  .lead { color: var(--muted); margin: 0 0 18px; max-width: 820px; }
+  .diagram { width: 100%; height: auto; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; display: inline-block; }
+  .flows { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  .flow { border: 1px solid var(--border); border-radius: 16px; padding: 18px; background: #fcfcfe; }
+  .flow ol { list-style: none; margin: 0; padding: 0; counter-reset: s; display: grid; gap: 8px; }
+  .flow li { counter-increment: s; display: grid; grid-template-columns: 26px 1fr; gap: 10px; align-items: start; font-size: 14px; }
+  .flow li::before { content: counter(s); width: 26px; height: 26px; border-radius: 50%; background: var(--primary-soft);
+    color: var(--primary); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-right: 4px; vertical-align: 1px; }
+  .t-b { background: var(--browser); color: #3730a3; } .t-s { background: var(--server); color: #9a3412; }
+  .t-d { background: var(--data); color: #065f46; } .t-e { background: var(--ext); color: #9d174d; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .yes { color: var(--warn); font-weight: 600; } .no { color: var(--lock); font-weight: 600; }
+  .grid2 { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .rule { border-left: 4px solid var(--primary); background: #faf8ff; padding: 10px 14px; border-radius: 0 12px 12px 0; font-size: 14px; }
+  .tree { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.75;
+    background: #1e1b2e; color: #e9e6f5; border-radius: 14px; padding: 16px 18px; overflow-x: auto; white-space: pre; }
+  .tree b { color: #c4b5fd; font-weight: 600; } .tree i { color: #9d97b8; font-style: normal; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding-bottom: 30px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Lokso · System architecture</h1>
+    <p>How the team password vault fits together: what runs in the browser, what the server does,
+      and the one rule that shapes everything: secrets are locked and unlocked only on the user's device,
+      so the server stores only encrypted data it cannot read.</p>
+  </div>
+</header>
+<nav><div class="wrap">
+  <a href="#overview">System design</a><a href="#boundary">What the server sees</a><a href="#flows">Main flows</a>
+  <a href="#keys">Keys</a><a href="#background">Background checks</a><a href="#code">Where the code lives</a>
+</div></nav>
+
+<main>
+<!-- ============ OVERVIEW ============ -->
+<section id="overview">
+  <h2>1. System design</h2>
+  <p class="lead">People use the web app, the browser extension or the CLI. All three talk over HTTPS to one Next.js 16 app, which checks who you are and what you may do, then stores encrypted data in Turso. Encryption happens only inside the blue box. Lokso has no load balancer, cache or queue yet: these will depend on the hosting choice, which is still open.</p>
+
+  <svg class="diagram" viewBox="0 0 1500 940" role="img" aria-labelledby="ov-title">
+    <title id="ov-title">Lokso system design: users reach the browser app, extension and CLI; they connect over HTTPS to the Next.js server, which stores encrypted data in Turso and sends email through Resend</title>
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#1e1b2e"/></marker>
+      <marker id="arrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6d28d9"/></marker>
+      <g id="rack">
+        <rect width="104" height="34" rx="7" fill="#2b2840"/>
+        <rect x="12" y="11" width="44" height="4" rx="2" fill="#8b86a6"/>
+        <rect x="12" y="19" width="30" height="4" rx="2" fill="#8b86a6"/>
+        <circle cx="88" cy="17" r="5" fill="#4ade80"/>
+      </g>
+      <g id="lock">
+        <rect x="-11" y="-3" width="22" height="17" rx="4" fill="#15803d"/>
+        <path d="M-6,-3 v-5 a6,6 0 0 1 12,0 v5" fill="none" stroke="#15803d" stroke-width="3"/>
+      </g>
+    </defs>
+    <style>
+      .h1 { font: 800 40px system-ui, sans-serif; fill: #1e1b2e; letter-spacing: -.02em; }
+      .sub { font: 20px system-ui, sans-serif; fill: #5f5a78; }
+      .lbl { font: 700 19px system-ui, sans-serif; fill: #1e1b2e; }
+      .grp { font: 700 19px system-ui, sans-serif; fill: #1e1b2e; }
+      .sm { font: 14px system-ui, sans-serif; fill: #5f5a78; }
+      .smb { font: 600 14px system-ui, sans-serif; fill: #1e1b2e; }
+      .ar { stroke: #1e1b2e; stroke-width: 2.4; fill: none; }
+      .arP { stroke: #6d28d9; stroke-width: 2.4; fill: none; }
+      .pill { font: 600 13px system-ui, sans-serif; fill: #15803d; }
+    </style>
+
+    <text x="750" y="58" text-anchor="middle" class="h1">Lokso System Design</text>
+    <text x="750" y="94" text-anchor="middle" class="sub">Secrets are encrypted on the user's device. The server only stores what it cannot read.</text>
+
+    <!-- Users -->
+    <g transform="translate(40,330)">
+      <circle cx="30" cy="22" r="16" fill="#2b2840"/><path d="M4,74 a26,26 0 0 1 52,0 z" fill="#2b2840"/>
+      <circle cx="100" cy="22" r="16" fill="#2b2840"/><path d="M74,74 a26,26 0 0 1 52,0 z" fill="#2b2840"/>
+      <circle cx="65" cy="12" r="21" fill="#1e1b2e"/><path d="M28,84 a37,37 0 0 1 74,0 z" fill="#1e1b2e"/>
+      <text x="65" y="118" text-anchor="middle" class="lbl">Team members</text>
+    </g>
+    <path d="M178 375 H 222" class="ar" marker-end="url(#arr)"/>
+
+    <!-- Clients group -->
+    <rect x="232" y="150" width="300" height="470" rx="18" fill="#eef2ff" fill-opacity=".45" stroke="#4f46e5" stroke-width="2.2" stroke-dasharray="9 7"/>
+    <text x="382" y="184" text-anchor="middle" class="grp">On the user's device</text>
+    <!-- browser app -->
+    <g transform="translate(262,206)">
+      <rect width="240" height="150" rx="12" fill="#fff" stroke="#c7d2fe" stroke-width="2"/>
+      <rect width="240" height="30" rx="12" fill="#6d28d9"/><rect y="18" width="240" height="12" fill="#6d28d9"/>
+      <circle cx="18" cy="15" r="5" fill="#fff" opacity=".8"/><circle cx="34" cy="15" r="5" fill="#fff" opacity=".6"/><circle cx="50" cy="15" r="5" fill="#fff" opacity=".4"/>
+      <use href="#lock" x="120" y="66"/>
+      <text x="120" y="112" text-anchor="middle" class="smb">Web app (React 19)</text>
+      <text x="120" y="132" text-anchor="middle" class="sm">encrypts &amp; decrypts in memory</text>
+    </g>
+    <!-- extension -->
+    <g transform="translate(262,376)">
+      <rect width="240" height="96" rx="12" fill="#fff" stroke="#f9a8d4" stroke-width="2"/>
+      <path d="M24 30 h18 a8 8 0 1 1 16 0 h18 v18 a8 8 0 1 0 0 16 v18 h-52 z" fill="#db2777"/>
+      <text x="96" y="44" class="smb">Browser extension</text>
+      <text x="96" y="64" class="sm">fills one login you pick,</text>
+      <text x="96" y="82" class="sm">holds no keys</text>
+    </g>
+    <!-- CLI -->
+    <g transform="translate(262,492)">
+      <rect width="240" height="96" rx="12" fill="#fff" stroke="#c7d2fe" stroke-width="2"/>
+      <rect x="20" y="24" width="58" height="48" rx="7" fill="#1e1b2e"/>
+      <path d="M30 38 l10 9 -10 9" fill="none" stroke="#4ade80" stroke-width="3"/><path d="M46 58 h18" stroke="#4ade80" stroke-width="3"/>
+      <text x="96" y="44" class="smb">Developer CLI</text>
+      <text x="96" y="64" class="sm">opens a private link,</text>
+      <text x="96" y="82" class="sm">decrypts locally</text>
+    </g>
+    <path d="M382 376 V 360" class="arP" marker-end="url(#arrP)" marker-start="url(#arrP)"/>
+
+    <!-- Browser storage -->
+    <rect x="252" y="680" width="260" height="160" rx="18" fill="#fff" stroke="#16a34a" stroke-width="2.2" stroke-dasharray="9 7"/>
+    <g transform="translate(340,700)">
+      <path d="M0 14 h84 l-9 70 a8 8 0 0 1 -8 7 h-50 a8 8 0 0 1 -8 -7 z" fill="#16a34a"/>
+      <ellipse cx="42" cy="14" rx="42" ry="10" fill="#22c55e"/>
+      <use href="#lock" x="42" y="50"/>
+    </g>
+    <text x="382" y="814" text-anchor="middle" class="smb">Browser storage (encrypted)</text>
+    <text x="382" y="832" text-anchor="middle" class="sm">favorites · templates · device unlock</text>
+    <path d="M382 620 V 672" class="ar" marker-end="url(#arr)"/>
+
+    <!-- HIBP -->
+    <g transform="translate(40,690)">
+      <circle cx="65" cy="50" r="46" fill="#fdf2f8" stroke="#db2777" stroke-width="2.5"/>
+      <path d="M65 22 l26 10 v16 c0 18 -12 30 -26 36 c-14 -6 -26 -18 -26 -36 v-16 z" fill="#db2777"/>
+      <path d="M53 52 l8 8 16 -16" fill="none" stroke="#fff" stroke-width="4"/>
+      <text x="65" y="124" text-anchor="middle" class="smb">Have I Been Pwned</text>
+      <text x="65" y="142" text-anchor="middle" class="sm">5 hash chars, from browser</text>
+    </g>
+    <path d="M232 560 H 105 V 680" class="ar" stroke-dasharray="6 6" marker-end="url(#arr)"/>
+
+    <!-- HTTPS / hosting -->
+    <path d="M532 375 H 590" class="ar" marker-end="url(#arr)"/>
+    <g transform="translate(600,318)">
+      <circle cx="58" cy="58" r="52" fill="none" stroke="#2563eb" stroke-width="7"/>
+      <ellipse cx="58" cy="58" rx="22" ry="52" fill="none" stroke="#2563eb" stroke-width="5"/>
+      <path d="M8 40 H108 M8 76 H108 M58 6 V110" stroke="#2563eb" stroke-width="5"/>
+      <text x="58" y="146" text-anchor="middle" class="lbl">HTTPS</text>
+      <text x="58" y="168" text-anchor="middle" class="sm">hosting: not decided</text>
+    </g>
+    <g transform="translate(556,316)">
+      <rect x="-44" y="-36" width="132" height="26" rx="13" fill="#dcfce7"/>
+      <text x="22" y="-18" text-anchor="middle" class="pill">ciphertext only</text>
+    </g>
+    <path d="M722 375 H 780" class="ar" marker-end="url(#arr)"/>
+
+    <!-- Next.js server group -->
+    <rect x="790" y="150" width="330" height="470" rx="18" fill="#fff7ed" fill-opacity=".45" stroke="#ea580c" stroke-width="2.2" stroke-dasharray="9 7"/>
+    <text x="955" y="184" text-anchor="middle" class="grp">Next.js 16 server</text>
+    <g transform="translate(818,212)"><use href="#rack"/><text x="122" y="15" class="smb">Proxy</text><text x="122" y="32" class="sm">redirects only</text></g>
+    <g transform="translate(818,286)"><use href="#rack"/><text x="122" y="15" class="smb">Pages</text><text x="122" y="32" class="sm">requireUser()</text></g>
+    <g transform="translate(818,360)"><use href="#rack"/><text x="122" y="15" class="smb">Server Actions</text><text x="122" y="32" class="sm">session + role checks</text></g>
+    <g transform="translate(818,434)"><use href="#rack"/><text x="122" y="15" class="smb">Auth</text><text x="122" y="32" class="sm">sessions, 2FA, limits</text></g>
+    <g transform="translate(818,508)"><use href="#rack"/><text x="122" y="15" class="smb">API route</text><text x="122" y="32" class="sm">private links (CLI)</text></g>
+    <text x="955" y="596" text-anchor="middle" class="sm">every write is checked and audited</text>
+
+    <!-- Turso -->
+    <path d="M1120 300 H 1170 V 250 H 1236" class="ar" marker-end="url(#arr)"/>
+    <g transform="translate(1250,170)">
+      <ellipse cx="60" cy="18" rx="60" ry="18" fill="#3b82f6"/>
+      <path d="M0 18 v80 a60 18 0 0 0 120 0 v-80 a60 18 0 0 1 -120 0 z" fill="#2563eb"/>
+      <path d="M0 50 a60 18 0 0 0 120 0 M0 78 a60 18 0 0 0 120 0" fill="none" stroke="#fff" stroke-width="5"/>
+      <text x="60" y="146" text-anchor="middle" class="lbl">Turso database</text>
+      <text x="60" y="166" text-anchor="middle" class="sm">encrypted items, roles,</text>
+      <text x="60" y="184" text-anchor="middle" class="sm">sessions, audit log</text>
+    </g>
+
+    <!-- Background after() -->
+    <path d="M955 620 V 680" class="ar" marker-end="url(#arr)"/>
+    <rect x="800" y="690" width="310" height="180" rx="18" fill="#faf5ff" fill-opacity=".5" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="9 7"/>
+    <text x="955" y="724" text-anchor="middle" class="grp">After each response</text>
+    <g fill="#1e1b2e" transform="translate(890,752)">
+      <circle cx="22" cy="22" r="14"/><circle cx="22" cy="22" r="6" fill="#faf5ff"/>
+      <g stroke="#1e1b2e" stroke-width="7"><path d="M22 0 V44 M0 22 H44 M6 6 L38 38 M38 6 L6 38"/></g>
+      <circle cx="22" cy="22" r="6" fill="#faf5ff"/>
+      <g transform="translate(64,16)"><circle cx="18" cy="18" r="11"/><g stroke="#1e1b2e" stroke-width="6"><path d="M18 0 V36 M0 18 H36 M5 5 L31 31 M31 5 L5 31"/></g><circle cx="18" cy="18" r="5" fill="#faf5ff"/></g>
+    </g>
+    <text x="955" y="832" text-anchor="middle" class="sm">security emails, alerts from audit events</text>
+    <text x="955" y="852" text-anchor="middle" class="sm">a failure never changes the result</text>
+
+    <!-- Resend -->
+    <path d="M1110 780 H 1170 V 560 H 1236" class="ar" marker-end="url(#arr)"/>
+    <g transform="translate(1250,490)">
+      <rect width="120" height="84" rx="12" fill="#dc2626"/>
+      <path d="M8 12 L60 50 L112 12" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+      <text x="60" y="122" text-anchor="middle" class="lbl">Resend email</text>
+      <text x="60" y="142" text-anchor="middle" class="sm">invites, security alerts</text>
+    </g>
+  </svg>
+  <div class="legend">
+    <span><i class="sw" style="background:#eef2ff;border-color:#4f46e5;border-style:dashed"></i>Trusted device: plaintext and keys</span>
+    <span><i class="sw" style="background:#fff7ed;border-color:#ea580c;border-style:dashed"></i>Server: checks identity and roles, cannot read secrets</span>
+    <span><i class="sw" style="background:#faf5ff;border-color:#7c3aed;border-style:dashed"></i>Work done after the response</span>
+    <span><i class="sw" style="background:#ecfdf5;border-color:#16a34a;border-style:dashed"></i>Encrypted storage in the browser</span>
+    <span>Purple arrow: extension talks to an unlocked vault tab · dashed arrow: leak check</span>
+  </div>
+</section>
+
+<!-- ============ BOUNDARY ============ -->
+<section id="boundary">
+  <h2>2. What the server can and cannot see</h2>
+  <p class="lead">The design promise is that data is locked on your device. These are the things that
+    reach the server, and whether it could read them.</p>
+  <table>
+    <thead><tr><th>Data</th><th>Reaches the server as</th><th>Server can read it?</th></tr></thead>
+    <tbody>
+      <tr><td>Passwords, keys, notes, tags, login-code keys</td><td>Item ciphertext, sealed with the space key</td><td class="no">No</td></tr>
+      <tr><td>Space names</td><td>Ciphertext, sealed with the space key</td><td class="no">No</td></tr>
+      <tr><td>Master password</td><td>Never sent. Only a sign-in proof (Argon2id → HKDF <code>password:auth</code>)</td><td class="no">No, stores a keyed hash of the proof</td></tr>
+      <tr><td>Account key</td><td>Two wrapped copies: by password, by recovery key</td><td class="no">No</td></tr>
+      <tr><td>Private link key</td><td>Never sent: it lives after <code>#</code> in the link</td><td class="no">No</td></tr>
+      <tr><td>Favorites, recent items, templates, list view</td><td>Never sent: <code>localStorage</code>, encrypted</td><td class="no">No</td></tr>
+      <tr><td>Who is in which space, roles, item ids, times</td><td>Plain rows</td><td class="yes">Yes, needed to check access</td></tr>
+      <tr><td>Public keys</td><td>Plain</td><td class="yes">Yes, so trust only checked contacts / safety codes</td></tr>
+      <tr><td>2FA (TOTP) secret, backup codes</td><td>TOTP secret encrypted with a key from <code>AUTH_SECRET</code>; backup codes as keyed hashes</td><td class="yes">TOTP secret yes, so it can check codes</td></tr>
+      <tr><td>Device name for sessions</td><td>Coarse label like “Chrome on Windows”</td><td class="yes">Yes, never full User-Agent or IP</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============ FLOWS ============ -->
+<section id="flows">
+  <h2>3. Main flows, step by step</h2>
+  <p class="lead">Tags show where each step runs:
+    <span class="tag t-b">Browser</span><span class="tag t-s">Server</span><span class="tag t-d">Database</span><span class="tag t-e">Extension / outside</span></p>
+  <div class="flows">
+    <div class="flow">
+      <h3>Sign in and open the vault</h3>
+      <ol>
+        <li><span><span class="tag t-b">Browser</span>Argon2id of the master password, then HKDF into a <b>sign-in proof</b> and a <b>wrapping key</b>.</span></li>
+        <li><span><span class="tag t-s">Server</span>Checks the proof (rate limited). Session starts at a first stage; <code>sign_in_unfinished</code> is recorded.</span></li>
+        <li><span><span class="tag t-s">Server</span>Checks the 6-digit code or a backup code with <code>checkCode</code>. Session becomes <code>active</code>; token replaced.</span></li>
+        <li><span><span class="tag t-d">Database</span>Returns the wrapped account key, spaces and encrypted items.</span></li>
+        <li><span><span class="tag t-b">Browser</span>Unwraps the account key, opens space keys, decrypts items into <code>VaultProvider</code> memory.</span></li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3>Add or change a password</h3>
+      <ol>
+        <li><span><span class="tag t-b">Browser</span>Form (or a template / duplicate) builds the item; generator uses Web Crypto randomness.</span></li>
+        <li><span><span class="tag t-b">Browser</span><code>sealItem</code> encrypts it with the space key.</span></li>
+        <li><span><span class="tag t-s">Server</span><code>createItem</code> / <code>updateItem</code>: session, role (edit+), key version, size limit, all in one transaction.</span></li>
+        <li><span><span class="tag t-d">Database</span>Stores ciphertext and an <code>item_created</code> / <code>item_updated</code> audit event.</span></li>
+        <li><span><span class="tag t-b">Browser</span><code>refresh()</code> reloads and decrypts the vault.</span></li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3>Share a space with a teammate</h3>
+      <ol>
+        <li><span><span class="tag t-b">Browser</span>Manager checks the teammate's safety code (<code>ConfirmPersonDialog</code>) unless already a contact.</span></li>
+        <li><span><span class="tag t-b">Browser</span>ECDH(manager private key, teammate public key) → <b>pair key</b>; space key sealed with it.</span></li>
+        <li><span><span class="tag t-s">Server</span>Checks the manager role, stores membership and the sealed key with <code>senderId</code>.</span></li>
+        <li><span><span class="tag t-b">Browser</span>Teammate derives the same pair key, which also proves who sent it. Unchecked senders stay <i>pending</i>.</span></li>
+        <li><span><span class="tag t-s">Server</span>On removal: access ends at once, <code>needsNewKey</code> set; a manager's browser re-encrypts the space.</span></li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3>Fill a login with the extension</h3>
+      <ol>
+        <li><span><span class="tag t-e">Extension</span>Popup opens; <code>readLogin</code> reads the current page once.</span></li>
+        <li><span><span class="tag t-e">Extension</span>Asks an <b>unlocked</b> vault tab in the same window through the browser port (fixed extension id).</span></li>
+        <li><span><span class="tag t-b">Browser</span>Bridge calls <code>loadVault</code>, checks access, matches the exact HTTPS origin, lists logins.</span></li>
+        <li><span><span class="tag t-b">Browser</span>You pick one; access is checked again; the login is sent encrypted over the port.</span></li>
+        <li><span><span class="tag t-e">Website</span><code>fillLogin</code> fills one visible password field in a same-origin POST form. It never submits.</span></li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3>Private link (one item, one time)</h3>
+      <ol>
+        <li><span><span class="tag t-b">Browser</span>Manager makes a random link key and seals a snapshot of the item with it.</span></li>
+        <li><span><span class="tag t-s">Server</span>Stores the snapshot with an expiry and an open limit. The key stays after <code>#</code>.</span></li>
+        <li><span><span class="tag t-e">Recipient</span>Opens <code>/link</code> and clicks to reveal (each open counts toward the limit), or uses the CLI via <code>/api/v1/links/open</code>.</span></li>
+        <li><span><span class="tag t-b">Browser</span>Decrypts locally with the key from the fragment. <code>link_opened</code> is audited for the maker.</span></li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3>Lost phone (slow on purpose)</h3>
+      <ol>
+        <li><span><span class="tag t-b">Browser</span>User gives the master password and gets a reset code.</span></li>
+        <li><span><span class="tag t-s">Server</span>An admin compares only its first 4 characters and approves (<code>confirmIdentity</code>).</span></li>
+        <li><span><span class="tag t-s">Server</span>A 24-hour wait. Any working code or credential change cancels it.</span></li>
+        <li><span><span class="tag t-s">Server</span>Phone replaced; security email sent; alert shown on every device.</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============ KEYS ============ -->
+<section id="keys">
+  <h2>4. The key hierarchy</h2>
+  <p class="lead">Every secret is protected by a key that is itself protected by the one above it.
+    Only the top of the chain comes from something the person knows or has.</p>
+  <svg class="diagram" viewBox="0 0 1130 300" role="img" aria-labelledby="k-title">
+    <title id="k-title">Key hierarchy: master password, recovery key or device passkey unlock the account key, which opens the key pair and space keys, which open items</title>
+    <style>
+      .k { fill: #fff; stroke: #c4b5fd; stroke-width: 1.4; rx: 12; }
+      .kt { font: 700 13px system-ui, sans-serif; fill: #1e1b2e; }
+      .ks { font: 11.5px system-ui, sans-serif; fill: #5f5a78; }
+      .ka { stroke: #6d28d9; stroke-width: 1.8; fill: none; }
+    </style>
+    <defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6d28d9"/></marker></defs>
+    <rect x="10" y="20" width="200" height="60" class="k"/><text x="24" y="44" class="kt">Master password</text><text x="24" y="62" class="ks">Argon2id → HKDF password:wrap</text>
+    <rect x="10" y="120" width="200" height="60" class="k"/><text x="24" y="144" class="kt">Recovery key</text><text x="24" y="162" class="ks">160 random bits, split by HKDF</text>
+    <rect x="10" y="220" width="200" height="60" class="k"/><text x="24" y="244" class="kt">Device passkey</text><text x="24" y="262" class="ks">WebAuthn PRF → device:wrap</text>
+    <rect x="290" y="110" width="200" height="80" class="k" style="stroke:#6d28d9;stroke-width:2"/><text x="304" y="138" class="kt">Account key</text><text x="304" y="156" class="ks">random, made in the browser</text><text x="304" y="172" class="ks">lives in VaultProvider memory</text>
+    <path d="M210 50 C 250 50, 250 130, 290 135" class="ka" marker-end="url(#ak)"/>
+    <path d="M210 150 L 290 150" class="ka" marker-end="url(#ak)"/>
+    <path d="M210 250 C 250 250, 250 170, 290 165" class="ka" marker-end="url(#ak)"/>
+    <rect x="570" y="20" width="220" height="70" class="k"/><text x="584" y="44" class="kt">Key pair (ECDH P-256)</text><text x="584" y="62" class="ks">private half sealed by account key</text><text x="584" y="78" class="ks">+ checked contacts</text>
+    <rect x="570" y="120" width="220" height="70" class="k"/><text x="584" y="144" class="kt">Space keys (per version)</text><text x="584" y="162" class="ks">sealed by account key,</text><text x="584" y="178" class="ks">or by a pair key from a sender</text>
+    <rect x="570" y="220" width="220" height="60" class="k"/><text x="584" y="244" class="kt">Library (localStorage)</text><text x="584" y="262" class="ks">favorites, recent, templates</text>
+    <path d="M490 140 C 530 140, 530 60, 570 55" class="ka" marker-end="url(#ak)"/>
+    <path d="M490 150 L 570 155" class="ka" marker-end="url(#ak)"/>
+    <path d="M490 165 C 530 165, 530 250, 570 250" class="ka" marker-end="url(#ak)"/>
+    <path d="M680 90 L 680 120" class="ka" marker-end="url(#ak)"/><text x="688" y="110" class="ks">pair key</text>
+    <rect x="870" y="100" width="250" height="100" class="k"/><text x="884" y="126" class="kt">Items and space names</text><text x="884" y="146" class="ks">passwords, SSH keys, login codes,</text><text x="884" y="162" class="ks">notes, tags, custom fields</text><text x="884" y="182" class="ks">stored as ciphertext in Turso</text>
+    <path d="M790 155 L 870 150" class="ka" marker-end="url(#ak)"/>
+  </svg>
+  <div class="grid2" style="margin-top:14px">
+    <p class="rule">A new master password re-wraps the <b>same</b> account key, so the recovery key and vault stay as they are, and device unlock is switched off.</p>
+    <p class="rule">Space keys are never sealed with a public key alone: the server knows that key and could plant a space it can read.</p>
+  </div>
+</section>
+
+<!-- ============ BACKGROUND ============ -->
+<section id="background">
+  <h2>5. What keeps running in the background</h2>
+  <div class="grid2">
+    <div class="flow"><h3>Access check · every 30 s</h3>
+      <p style="margin:0;font-size:14px">An open vault calls <code>checkAccess</code>. It locks if the session ended, a space was lost,
+        or a role or key version changed. Without a good check it locks within 90 s.</p></div>
+    <div class="flow"><h3>Auto-lock</h3>
+      <p style="margin:0;font-size:14px">Reload, the Lock button (all tabs) or 15 minutes away clears the account key and decrypted items from memory.
+        Secrets on screen hide after 10 s; copied secrets leave the clipboard after 30 s.</p></div>
+    <div class="flow"><h3>Security alerts</h3>
+      <p style="margin:0;font-size:14px">Built from audit events (<code>lib/alerts.ts</code>). Dismissals stay on each device so an intruder cannot hide the alert about themselves.</p></div>
+    <div class="flow"><h3>Security emails</h3>
+      <p style="margin:0;font-size:14px">Sent with <code>after()</code> through Resend. A failed email never changes an action's result; repeatable ones have a daily limit.</p></div>
+  </div>
+</section>
+
+<!-- ============ CODE MAP ============ -->
+<section id="code">
+  <h2>6. Where the code lives</h2>
+  <div class="grid2">
+<div class="tree"><b>app/</b>
+  <b>(auth)/</b>        <i>sign-up, sign-in, recovery · actions.ts</i>
+  <b>(vault)/</b>       <i>Home, Passwords, Add, items/[id],</i>
+                 <i>Shared, Security, Account · actions.ts</i>
+  <b>link/</b>          <i>open a private link</i>
+  <b>help/</b>          <i>public help page</i>
+  <b>api/v1/links/</b>  <i>route used by the CLI</i>
+<b>components/</b>
+  <b>vault-provider.tsx</b>  <i>the open vault, in memory</i>
+  <b>extension-bridge.ts</b> <i>talks to the extension</i>
+  <b>vault/  auth/  ui/</b>   <i>screens and shadcn parts</i>
+<b>proxy.ts</b>              <i>redirects (Next.js Proxy)</i></div>
+<div class="tree"><b>lib/</b>
+  <b>crypto/</b>   <i>keys, vault, identity (browser only)</i>
+  <b>auth/</b>     <i>sessions, two-step, confirm, notify</i>
+  <b>spaces.ts</b> <i>findSpace / findItem role checks</i>
+  <b>vault-access.ts</b> <i>what makes a vault lock</i>
+  <b>activity.ts  alerts.ts</b> <i>audit → sentences, alerts</i>
+  <b>library.ts  templates.ts  duplicate.ts</b>
+  <b>leaks.ts  password-health.ts  import.ts</b>
+<b>db/</b>          <i>schema.ts, migrations, getDb()</i>
+<b>extension/</b>   <i>Chrome / Edge extension</i>
+<b>cli/</b>         <i>developer CLI for private links</i>
+<b>tests/</b>       <i>node:test, in-memory database</i></div>
+  </div>
+</section>
+</main>
+<footer>Lokso architecture overview · drawn from CLAUDE.md and the code as of Dec 2026 · names and flows are simplified</footer>
+</body>
+</html>

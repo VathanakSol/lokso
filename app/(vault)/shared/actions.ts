@@ -306,6 +306,21 @@ export const removeMember = safely(async (spaceId: string, userId: string): Prom
   });
 });
 
+export const renameSpace = safely(async (spaceId: string, keyVersion: number, encryptedName: string): Promise<Result> => {
+  if (!isId(spaceId) || !Number.isSafeInteger(keyVersion) || !isSealed(encryptedName, 1000)) return fail(INVALID);
+  const user = await getSessionUser("active");
+  if (!user) return fail(SIGNED_OUT);
+  return getDb().transaction(async tx => {
+    const space = await findSpace(tx, spaceId, user.id, ["manage"]);
+    if (!space) return fail(NOT_MANAGER);
+    if (space.keyVersion !== keyVersion) return fail(CHANGED);
+    const updated = await tx.update(spaces).set({ encryptedName })
+      .where(and(eq(spaces.id, spaceId), eq(spaces.keyVersion, keyVersion)))
+      .returning({ id: spaces.id });
+    return updated.length ? { ok: true } : fail(CHANGED);
+  });
+});
+
 /** Deletes a space and everything in it, for everyone. */
 export const deleteSpace = safely(async (spaceId: string): Promise<Result> => {
   if (!isId(spaceId)) return fail(INVALID);

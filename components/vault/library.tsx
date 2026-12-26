@@ -6,9 +6,15 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useOpenVault } from "@/components/vault-provider";
 import { decrypt, encrypt } from "@/lib/crypto/keys";
-import { changeLibrary, emptyLibrary, type Library, type Change } from "@/lib/library";
+import { changeLibrary, emptyLibrary, type Library, type Change, readLibrary } from "@/lib/library";
+import { setOpenTemplates } from "./open-templates";
 
 const Context = createContext<{ state: Library; change: React.Dispatch<Change> } | null>(null);
+
+/** The library, or null outside vault pages (such as in the header), where it is not loaded. */
+export function useOptionalLibrary() {
+  return use(Context);
+}
 
 export function useLibrary() {
   const value = use(Context);
@@ -34,11 +40,23 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [{ state, pending }, change] = useReducer(reducer, { state: emptyLibrary, pending: [] });
   useEffect(() => {
     let cancelled = false;
+    // A new library is loading, maybe for another person: never offer the old one's templates.
+    setOpenTemplates([]);
     async function load() {
       const stored = localStorage.getItem(key);
       if (!stored) return emptyLibrary;
-      const bytes = await decrypt(accountKey, stored, "library", userId);
-      return JSON.parse(new TextDecoder().decode(bytes)) as Library;
+      try {
+        const bytes = await decrypt(accountKey, stored, "library", userId);
+        return readLibrary(JSON.parse(new TextDecoder().decode(bytes)) as Partial<Library>);
+      } catch {
+        // Saving starts again from empty, so put the unreadable copy aside first instead of
+        // losing templates someone made. It stays encrypted. Only the first one is kept.
+        if (!localStorage.getItem(key + ":unreadable")) localStorage.setItem(key + ":unreadable", stored);
+        if (!cancelled) {
+          toast.error("Couldn’t read your favorites and templates on this browser. A copy was kept.");
+        }
+        return emptyLibrary;
+      }
     }
     load().catch(() => emptyLibrary).then(data => {
       if (!cancelled) change({ type: "load", data });
@@ -53,10 +71,15 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     encrypt(accountKey, bytes, "library", userId).then(value => {
       if (!cancelled) localStorage.setItem(key, value);
     }).catch(() => {
-      if (!cancelled) toast.error("Couldn’t save your favorites and recent items on this browser.");
+      if (!cancelled) toast.error("Couldn’t save your favorites, recent items and templates on this browser.");
     });
     return () => { cancelled = true; };
   }, [accountKey, key, userId, state, pending]);
+
+  useEffect(() => {
+    setOpenTemplates(state.templates);
+  }, [state.templates]);
+  useEffect(() => () => setOpenTemplates([]), []);
 
   return <Context value={{ state, change }}>{children}</Context>;
 }

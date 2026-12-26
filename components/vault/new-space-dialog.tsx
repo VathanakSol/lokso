@@ -16,7 +16,7 @@ import {
 import { useOpenVault } from "@/components/vault-provider";
 import { sealNewSpace } from "@/lib/crypto/vault";
 
-export function NewSpaceDialog() {
+export function NewSpaceDialog({ primary = false }: { primary?: boolean } = {}) {
   const { userId, accountKey, refresh } = useOpenVault();
   const { error, pending, run } = useSubmit();
   const [open, setOpen] = useState(false);
@@ -35,7 +35,7 @@ export function NewSpaceDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="link" className="h-auto p-0 text-sm" />}>
+      <DialogTrigger render={primary ? <Button /> : <Button variant="link" className="h-auto p-0 text-sm" />}>
         + New space
       </DialogTrigger>
       <DialogContent>

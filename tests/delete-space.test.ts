@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { db, jar, key, person, schema, security } from "./server-actions.ts";
 
-const { deleteSpace } = await import("../app/(vault)/shared/actions.ts");
+const { deleteSpace, renameSpace } = await import("../app/(vault)/shared/actions.ts");
 const { createSpace } = await import("../app/(vault)/actions.ts");
 const { auditEvents, items, shareLinks, spaceKeys, spaceMembers, spaces } = schema;
 
@@ -220,4 +220,28 @@ test("demotion, revocation and a missing session prevent restoring from Trash", 
   assert.equal((await changeTrash(itemId, when, "restore")).ok, false);
   jar.clear();
   assert.equal((await changeTrash(itemId, when, "restore")).ok, false);
+});
+
+test("renaming requires a current manager, a sealed name and the current key version", async () => {
+  const manager = await member();
+  const editor = await member();
+  const viewer = await member();
+  const expired = await member();
+  const { spaceId } = await makeSpace([
+    [manager, { role: "manage" }], [editor, { role: "edit" }], [viewer, { role: "view" }],
+    [expired, { role: "manage", expiresAt: new Date(0) }],
+  ]);
+  const sealed = "v1." + key(12) + "." + key();
+  for (const denied of [editor, viewer, expired]) {
+    denied.signIn();
+    assert.equal((await renameSpace(spaceId, 1, sealed)).ok, false);
+  }
+  manager.signIn();
+  assert.equal((await renameSpace(spaceId, 1, "invalid")).ok, false);
+  assert.equal((await renameSpace(spaceId, 2, sealed)).ok, false);
+  assert.equal((await renameSpace(spaceId, 1, sealed)).ok, true);
+  const [saved] = await db.select().from(spaces).where(eq(spaces.id, spaceId));
+  assert.equal(saved.encryptedName, sealed);
+  jar.clear();
+  assert.equal((await renameSpace(spaceId, 1, sealed)).ok, false);
 });

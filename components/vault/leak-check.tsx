@@ -1,5 +1,6 @@
 "use client";
 
+import { LoaderCircle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { FormError } from "@/components/auth/form-parts";
@@ -57,15 +58,19 @@ export function LeakCheck({
   skipped,
 }: ReturnType<typeof useLeakCheck> & { skipped: boolean }) {
   return (
-    <section className="grid grid-cols-1 gap-4 rounded-[20px] border bg-card p-5 sm:p-6">
+    <section id="leak-check" className="grid scroll-mt-6 grid-cols-1 gap-4 rounded-[20px] border bg-card p-5 sm:p-6">
       <div>
-        <h2 className="text-[19px] font-bold">Leaked password check</h2>
+        <h2 className="flex items-center gap-2 text-lg font-bold"><ShieldCheck aria-hidden className="text-primary" /> Leaked password check</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          See if your passwords are in known data leaks. Your browser asks Have I Been Pwned, an
-          outside service, and sends only a small piece of a scrambled copy of each password, never
-          the password itself. Like any website, it can see your internet address and the address of
-          this vault.
+          Check for known leaks using Have I Been Pwned, an external service.
         </p>
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer font-semibold text-primary">How this works</summary>
+          <p className="mt-2 max-w-prose text-muted-foreground">
+            Your browser sends only a small part of a scrambled copy of each password, never
+            the password itself. The service can see your internet address and the address of this vault.
+          </p>
+        </details>
       </div>
       <div role="status" className="grid gap-3 empty:hidden">
         {seen && state !== "checking" ? (
@@ -118,10 +123,11 @@ export function LeakCheck({
       </FormError>
       <Button
         variant="outline"
-        className="h-10 justify-self-start"
+        className="h-10 sm:justify-self-start"
         disabled={state === "checking" || !checkable.length}
         onClick={check}
       >
+        {state === "checking" && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
         {state === "checking" ? "Checking…" : seen ? "Check again" : "Check for leaks"}
       </Button>
       <p className="text-[13px] text-muted-foreground">

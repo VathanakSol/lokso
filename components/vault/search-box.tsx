@@ -14,13 +14,13 @@ export function SearchBox({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex h-15 items-center gap-3 rounded-2xl border-[1.5px] border-input bg-card px-5 text-muted-foreground shadow-[0_4px_14px_rgba(76,29,149,.06)] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+    <div className="vault-search flex h-15 items-center gap-3 rounded-2xl border-[1.5px] border-input bg-card px-5 text-muted-foreground shadow-[0_4px_14px_rgba(76,29,149,.06)] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
       <Search className="size-5 shrink-0" aria-hidden />
       <input
         ref={inputRef}
         type="search"
         aria-label="Search passwords"
-        placeholder="Try “wifi”, “AWS” or “database”…"
+        placeholder="Search passwords, spaces or usernames…"
         autoComplete="off"
         value={value}
         onChange={(event) => onChange(event.target.value)}

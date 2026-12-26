@@ -50,3 +50,42 @@ test("a login typed on a website is checked before it is saved", () => {
     assert.equal(readCapture(bad), null);
   }
 });
+
+test("a login saved with a template keeps the site, username and password that were typed", async () => {
+  const { loginFromCapture, templateChoices } = await import("../lib/extension.ts");
+  const { templateFrom } = await import("../lib/templates.ts");
+  const template = templateFrom({
+    type: "login", name: "Work SSO", address: "https://elsewhere.example.test", username: "someone",
+    secret: "synthetic-old", notes: "synthetic-note", environment: "Production", tags: "sso, work",
+    details: { accountId: "acme" }, customFields: [{ label: "Team", value: "synthetic-value" }],
+    secretChangedAt: 0,
+  }, "SSO", "t1");
+  const capture = { username: "me@example.test", password: "synthetic-typed", name: "Example" };
+  const login = loginFromCapture(capture, "https://app.example.test", template, 5);
+  assert.equal(login.address, "https://app.example.test");
+  assert.equal(login.username, "me@example.test");
+  assert.equal(login.secret, "synthetic-typed");
+  assert.equal(login.notes, "");
+  assert.equal(login.tags, "sso, work");
+  assert.equal(login.environment, "Production");
+  assert.deepEqual(login.details, { accountId: "acme" });
+  assert.deepEqual(login.customFields, [{ label: "Team", value: "" }]);
+  for (const secret of ["synthetic-old", "synthetic-note", "synthetic-value"]) {
+    assert.ok(!JSON.stringify(login).includes(secret));
+  }
+
+  const plain = loginFromCapture(capture, "https://app.example.test", undefined, 5);
+  assert.equal(plain.tags, undefined);
+  const server = { ...template, type: "server" as const };
+  assert.equal(loginFromCapture(capture, "https://app.example.test", server, 5).tags, undefined);
+  assert.deepEqual(templateChoices([template, server]), [{ id: "t1", label: "SSO" }]);
+});
+
+test("a save can name a template, and a bad one is ignored", async () => {
+  const { readCapture } = await import("../lib/extension.ts");
+  const base = { username: "u", password: "p", name: "Site", spaceId: "s1" };
+  assert.deepEqual(readCapture({ ...base, templateId: "t1" }), { ...base, templateId: "t1" });
+  assert.deepEqual(readCapture({ ...base, templateId: 7 }), base);
+  assert.deepEqual(readCapture({ ...base, templateId: "x".repeat(65) }), base);
+  assert.deepEqual(readCapture({ ...base, id: "i1", templateId: "t1" }), { username: "u", password: "p", id: "i1" });
+});

@@ -22,7 +22,7 @@ export function MakePasswordDialog() {
       onOpenChange={(open) => setPassword(open ? generatePassword(DEFAULT_OPTIONS) : "")}
     >
       <DialogTrigger render={<Button variant="outline" size="sm" className="h-10" />}>
-        <WandSparkles aria-hidden className="max-sm:hidden" /> Make a password
+        <WandSparkles aria-hidden className="max-sm:hidden" /> Generate password
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>

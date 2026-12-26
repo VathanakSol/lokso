@@ -6,7 +6,7 @@ import { tagsOf } from "@/lib/library";
 import { useSecretVisibility } from "@/components/use-secret-visibility";
 
 import { useCopyFeedback } from "./copy-feedback";
-import { Copy, ExternalLink, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
+import { Copy, CopyPlus, ExternalLink, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -14,10 +14,13 @@ import { toast } from "sonner";
 import {
   changeTrash,
   type ItemInfo,
+  createItem,
   loadItemInfo,
   recordUse,
   updateItem,
 } from "@/app/(vault)/actions";
+import { DEFAULT_OPTIONS, generatePassword } from "@/lib/crypto/generator";
+import { duplicateOf } from "@/lib/duplicate";
 import { FormError, useSubmit } from "@/components/auth/form-parts";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -38,6 +41,7 @@ import { type LoginCode, loginCode, parseLoginCodeKey } from "@/lib/crypto/login
 import { type Item, sealItem, type Space } from "@/lib/crypto/vault";
 import { connectionUri, fields, sshCommand, wifiPayload } from "@/lib/item-details";
 import { MoveItem } from "./move-item";
+import { SaveTemplate } from "./templates";
 import { WifiCode } from "./wifi-code";
 import { versionUpdate } from "@/lib/versions";
 import { ITEM_TYPES } from "@/lib/items";
@@ -69,6 +73,7 @@ const ACTIVITY: Record<string, string> = {
 export function ItemDetails({ id }: { id: string }) {
   const { contents } = useOpenVault();
   const [editing, setEditing] = useState<{ secret?: string } | null>(null);
+  const [copying, setCopying] = useState(false);
   const item = contents.items.find((each) => each.id === id);
   const space = item && contents.spaces.find((each) => each.id === item.spaceId);
 
@@ -85,6 +90,7 @@ export function ItemDetails({ id }: { id: string }) {
       </div>
     );
   }
+  if (copying) return <DuplicateItem item={item} space={space} onClose={() => setCopying(false)} />;
   return editing ? (
     <EditItem item={item} space={space} previous={editing.secret} onClose={() => setEditing(null)} />
   ) : (
@@ -93,6 +99,7 @@ export function ItemDetails({ id }: { id: string }) {
       space={space}
       color={colorsFor(contents.items).get(id)!}
       onEdit={secret => setEditing({ secret })}
+      onDuplicate={() => setCopying(true)}
     />
   );
 }
@@ -134,11 +141,13 @@ function ViewItem({
   space,
   color,
   onEdit,
+  onDuplicate,
 }: {
   item: Item;
   space: Space;
   color: string;
   onEdit: (secret?: string) => void;
+  onDuplicate: () => void;
 }) {
   const { change } = useLibrary();
   useEffect(() => {
@@ -253,6 +262,12 @@ function ViewItem({
                   <Pencil aria-hidden /> Edit
                 </Button>
               )}
+              {space.role === "view" ? null : (
+                <Button variant="outline" className="h-10" onClick={onDuplicate}>
+                  <CopyPlus aria-hidden /> Duplicate
+                </Button>
+              )}
+              <SaveTemplate item={item} />
               {space.role === "manage" ? (
                 <>
                   <MoveItem item={item} space={space} />
@@ -713,6 +728,71 @@ function DeleteItem({ item }: { item: Item }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A new item in the same space, from an old one without its secrets. */
+function DuplicateItem({ item, space, onClose }: { item: Item; space: Space; onClose: () => void }) {
+  const router = useRouter();
+  const { refresh } = useOpenVault();
+  const { error, pending, run } = useSubmit();
+  const kind = ITEM_TYPES[item.type];
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...duplicateOf(item),
+    secret: kind.secret === "Password" ? generatePassword(DEFAULT_OPTIONS) : "",
+  }));
+
+  async function save() {
+    const problem = checkDraft(item.type, draft);
+    if (problem) return problem;
+    const details = cleanDraft(draft);
+    if (!kind.username) details.username = "";
+    const sealed = await sealItem(
+      { type: item.type, ...details, secretChangedAt: timestamp() },
+      space,
+    );
+    if (sealed.encryptedData.length > 100_000) return "This entry is too large. Shorten its fields.";
+    const result = await createItem(sealed);
+    if (!result.ok) return result.error;
+    toast.success("Copy saved");
+    await refresh();
+    router.push(`/items/${sealed.id}`);
+  }
+
+  return (
+    <div className="mx-auto grid max-w-[700px] gap-6">
+      <div className="grid gap-1.5">
+        <h1 className="text-3xl font-extrabold tracking-tight break-words">Duplicate {item.name}</h1>
+        <p className="text-sm text-muted-foreground">
+          The copy goes into {space.name}. Its {kind.secret.toLowerCase()}, login code, notes, SSH key
+          and the values of custom fields are not copied, so you start with new ones.
+        </p>
+      </div>
+      <form
+        className="grid gap-5 rounded-[20px] border bg-card p-5 sm:p-7"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(save);
+        }}
+      >
+        <ItemFields
+          type={item.type}
+          draft={draft}
+          onChange={setDraft}
+          startWithGenerator={kind.secret === "Password"}
+          withExtras={false}
+        />
+        <FormError>{error}</FormError>
+        <div className="flex flex-wrap justify-between gap-3">
+          <Button variant="outline" disabled={pending} onClick={onClose}>
+            Go back
+          </Button>
+          <Button type="submit" disabled={pending}>
+            {pending ? "Saving…" : "Save copy"}
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }
 

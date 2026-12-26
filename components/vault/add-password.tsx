@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 import { checkDraft, cleanDraft, EMPTY_DRAFT, ItemFields } from "./item-fields";
 import { canSignIn } from "@/lib/ssh-key";
 import { SpaceChoice, useSpaceChoice } from "./space-choice";
+import { TemplateList } from "./templates";
+import { draftFrom } from "@/lib/templates";
 
 const STEPS = ["What is it?", "Details", "Who can see it?"];
 const TYPE_COLORS: Record<ItemType, string> = {
@@ -110,6 +112,19 @@ export function AddPassword() {
       </div>
       <Progress step={step} />
 
+      {step === 0 ? (
+        <TemplateList
+          onPick={(template) => {
+            const makesOwn = ITEM_TYPES[template.type].secret === "Password";
+            setDraft({
+              ...draftFrom(template),
+              secret: makesOwn ? generatePassword(DEFAULT_OPTIONS) : "",
+            });
+            setType(template.type);
+            setStep(1);
+          }}
+        />
+      ) : null}
       {step === 0 ? (
         <ul className="grid gap-3.5 sm:grid-cols-2">
           {(Object.keys(ITEM_TYPES) as ItemType[]).map((option) => (

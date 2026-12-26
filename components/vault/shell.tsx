@@ -2,7 +2,7 @@
 
 import { motion, MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
-import { CircleQuestionMark, Lock, LogOut, Plus, ShieldCheck } from "lucide-react";
+import { CircleQuestionMark, House, KeyRound, Users, Lock, LogOut, Plus, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "@/app/(auth)/actions";
@@ -23,17 +23,17 @@ import { UnlockForm } from "./unlock-form";
 import { VaultSplash } from "./vault-splash";
 
 const NAV = [
-  { href: "/", label: "Home" },
-  { href: "/passwords", label: "Passwords" },
-  { href: "/shared", label: "Shared" },
-  { href: "/security", label: "Security" },
+  { href: "/", label: "Home", icon: House },
+  { href: "/passwords", label: "Passwords", icon: KeyRound },
+  { href: "/shared", label: "Shared", icon: Users },
+  { href: "/security", label: "Security", icon: ShieldCheck },
 ];
 
 type User = { id: string; name: string; email: string };
 
 function Count({ value, label }: { value: number; label: string }) {
   return value ? (
-    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">
+    <span className="max-sm:absolute max-sm:right-0 max-sm:top-0 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">
       {value}
       <span className="sr-only"> {label}</span>
     </span>
@@ -81,9 +81,9 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
         {unlocked ? (
           <nav
             aria-label="Main"
-            className="flex flex-wrap gap-1 max-sm:order-last max-sm:w-full sm:mr-auto sm:ml-4"
+            className="flex flex-wrap gap-1 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:grid max-sm:grid-cols-4 max-sm:border-t max-sm:bg-card max-sm:px-1 max-sm:pt-2 max-sm:pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:mr-auto sm:ml-4"
           >
-            {NAV.map(({ href, label }) => {
+            {NAV.map(({ href, label, icon: Icon }) => {
               const here =
                 href === "/"
                   ? pathname === "/"
@@ -94,12 +94,13 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
                   key={href}
                   href={href}
                   aria-current={here ? "page" : undefined}
-                  className="relative isolate inline-flex h-10 items-center gap-2 rounded-full px-4 text-[15px] max-sm:px-2.5 max-sm:text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:hover:bg-transparent aria-[current=page]:text-secondary-foreground"
+                  className="relative isolate inline-flex h-10 items-center gap-2 rounded-full px-4 text-[15px] max-sm:h-13 max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:rounded-xl max-sm:px-0 max-sm:text-xs font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:hover:bg-transparent aria-[current=page]:text-secondary-foreground"
                 >
                   {here && (
-                    <motion.span aria-hidden layoutId="vault-nav" className="absolute inset-0 -z-10 rounded-full bg-secondary"
+                    <motion.span aria-hidden layoutId="vault-nav" className="absolute inset-0 -z-10 rounded-full bg-secondary max-sm:rounded-xl"
                       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }} />
                   )}
+                  <Icon aria-hidden className="size-5 sm:hidden" />
                   {label}
                   {href === "/shared" ? (
                     <Count value={contents?.pending.length ?? 0} label="waiting" />
@@ -114,7 +115,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
           {unlocked ? (
             <>
               {contents && <><QuickSearch /><Notifications /></>}
-              {pathname === "/add" ? null : (
+              {pathname === "/" || pathname === "/add" ? null : (
                 <Link href="/add" className={buttonVariants({ className: "h-10 max-sm:px-3" })}>
                   <Plus aria-hidden />
                   <span className="max-sm:sr-only">Add password</span>
@@ -158,7 +159,7 @@ export function VaultShell({ user, children }: { user: User; children: React.Rea
           </DropdownMenu>
         </div>
       </header>
-      <main ref={main} className="mx-auto w-full max-w-[1200px] px-4 py-9 sm:px-8">
+      <main ref={main} className="mx-auto w-full max-w-[1200px] px-4 py-9 max-sm:pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8">
         {!unlocked ? (
           <UnlockForm name={user.name} userId={user.id} />
         ) : contents ? (

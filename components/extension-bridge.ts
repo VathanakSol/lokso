@@ -1,6 +1,9 @@
 import { createItem, loadVault, recordUse, updateItem } from "@/app/(vault)/actions";
 import { dataOf, type Item, sealItem, type Space, type VaultContents } from "@/lib/crypto/vault";
-import { availableLogins, type Capture, openSpaces, readCapture } from "@/lib/extension";
+import {
+  availableLogins, type Capture, loginFromCapture, openSpaces, readCapture, templateChoices,
+} from "@/lib/extension";
+import { openTemplates } from "./vault/open-templates";
 import { versionUpdate } from "@/lib/versions";
 import { lostAccess, type Access } from "@/lib/vault-access";
 
@@ -34,9 +37,11 @@ async function store(
   }
   const space = spaces.find(each => each.id === capture.spaceId);
   if (!space) return { error: "You can’t add passwords to this space." };
-  const result = await createItem(await sealItem({
-    type: "login", name: capture.name, address: origin, username, secret: password, notes: "", secretChangedAt: now,
-  }, space));
+  const template = capture.templateId
+    ? openTemplates().find(each => each.id === capture.templateId && each.type === "login")
+    : undefined;
+  if (capture.templateId && !template) return { error: "That template is no longer in Lokso. Reopen the extension." };
+  const result = await createItem(await sealItem(loginFromCapture(capture, origin, template, now), space));
   return result.ok ? { saved: true } : { error: result.error };
 }
 
@@ -90,6 +95,7 @@ export function listenForExtension(
             id, name, username, canEdit: spaces.some(space => space.id === spaceId),
           })),
           spaces: spaces.map(({ id, name }) => ({ id, name })),
+          templates: templateChoices(openTemplates()),
         });
         return;
       }
