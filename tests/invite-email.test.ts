@@ -73,9 +73,16 @@ test("wrong settings are reported before a code is used, and nothing is sent", a
     process.env.APP_URL = address;
     assert.equal((await account.createInvite(email, admin.authKey, admin.codes[0])).ok, false);
   }
+  process.env.APP_URL = "https://vault.example.invalid";
+  for (const from of ["", "Lokso <example.invalid>", "Lokso", '"Lokso <lokso@example.invalid>"']) {
+    process.env.EMAIL_FROM = from;
+    assert.equal((await account.createInvite(email, admin.authKey, admin.codes[0])).ok, false);
+  }
   assert.equal(await admin.codesLeft(), 8);
   assert.equal(sent.length, 0);
   assert.equal(await db.$count(invites), 0);
+  process.env.EMAIL_FROM = "lokso@example.invalid";
+  assert.equal((await account.createInvite(email, admin.authKey, admin.codes[0])).ok, true);
 });
 
 test("a localhost link is refused in production", async () => {

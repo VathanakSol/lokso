@@ -13,6 +13,12 @@ function originOf(address: string | undefined) {
     : null;
 }
 
+/** "name@example.com" or "Lokso <name@example.com>". Resend refuses anything else. */
+function isSender(from: string) {
+  const address = /^[^<>]*<([^<>]*)>$/.exec(from)?.[1] ?? from;
+  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(address);
+}
+
 /** Without a Resend key, admins send invite links themselves. */
 export const emailIsOn = () => Boolean(process.env.RESEND_API_KEY);
 
@@ -21,7 +27,7 @@ export function emailSettings(): Settings | null {
   const { RESEND_API_KEY: key, EMAIL_FROM: from, APP_URL } = process.env;
   // From our own settings, never the request: a forged Host header could send the token elsewhere.
   const origin = originOf(APP_URL);
-  return key && from && origin ? { key, from, origin } : null;
+  return key && from && isSender(from) && origin ? { key, from, origin } : null;
 }
 
 /**
